@@ -3,7 +3,7 @@ window.startPrototypeAnnotationPreview = async menus => {
   const data = document.createElement('script');
   data.id = 'hae-data';
   data.type = 'application/json';
-  data.textContent = JSON.stringify({version:1, notes:[], menus});
+  data.textContent = JSON.stringify({version:1, notes:[{"menuPath":"素材需求 / 周度素材计划","targetArea":"✦素材需求⌃","type":"交互逻辑","body":"在「素材需求」下依次展示「周度素材计划」「视觉需求」「素材」「广告命名」「配置与规则」。\n\n周度素材计划：本次新增需求。\n视觉需求：原「视觉需求」菜单下的「视觉需求」tab。\n素材：原「视觉需求」菜单下的「素材」tab。\n广告命名：原「视觉需求」菜单下的「广告命名」tab。\n配置与规则：原「视觉需求」菜单中右上角的「配置维度选项值」弹窗内容。","id":"note-0bae58fd-d0d9-44b8-aa84-187acb252fc6","pageId":"main:weeklyMaterialPlan","context":"[\"main:weeklyMaterialPlan\",[[\"data-weekly-tab\",\"spu\"]],null]","selector":"[data-ai-edition=\"main\"] \u003e button.ai-nav-toggle","source":"手动添加"},{"menuPath":"素材需求 / 周度素材计划","targetArea":"FI-MPA26162","type":"交互逻辑","body":"已提交计划只读","id":"note-5b188be3-dd5f-4825-a560-ff1ca43ced63","pageId":"main:weeklyMaterialPlan","context":"[\"main:weeklyMaterialPlan\",[[\"data-weekly-tab\",\"spu\"]],null]","selector":"#weeklyMaterialPlanReport .weekly-spu-table tr[data-weekly-line]:has(.vg-tag.submitted) td[data-weekly-copy-value=\"FI-MPA26162\"]","source":"手动添加"},{"menuPath":"素材需求 / 周度素材计划","targetArea":"草稿","type":"业务规则","body":"新增计划默认为「草稿」。\n本人可编辑本周草稿，字段校验通过后自动保存。\n计划仅有「草稿」「已提交」两种状态","id":"note-1b9ed38c-e33d-4d27-a1e1-9be5e09017ab","pageId":"main:weeklyMaterialPlan","context":"[\"main:weeklyMaterialPlan\",[[\"data-weekly-tab\",\"spu\"]],null]","selector":"#weeklyMaterialPlanReport .weekly-spu-table tbody \u003e tr:nth-child(1 of tr:has(.vg-tag.draft)) \u003e td.weekly-status-cell","source":"手动添加"}], menus});
   document.body.append(data);
   /* Offline HTML annotations. No network requests, dependencies or extensions. */
 (() => {

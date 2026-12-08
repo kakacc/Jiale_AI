@@ -142,11 +142,10 @@
         const quantities=calculate(row,plan.settings.days,plan.gradeRules);
         return directions.map(direction=>({row,direction,quantity:quantities[direction.key]??0}));
       }
-      const quantities=calculateTest(row,true);
       const selected=testAllocations(row,true);
-      const targets=selected.map(direction=>({row,direction,quantity:quantities[direction.key]}));
+      const targets=selected.map(direction=>({row,direction,quantity:direction.quantity}));
       if(!targets.length||new Set(selected.map(direction=>direction.key)).size!==selected.length
-        ||targets.some(({direction,quantity})=>!direction.materialCategory||!validTestTotal(quantity))
+        ||targets.some(({direction,quantity})=>!direction.materialCategory||!validTestQuantity(quantity))
         ||targets.reduce((sum,{quantity})=>sum+quantity,0)!==row.testTotal){
         throw new Error(`${row.spu} 的各素材类型数量须为非负整数，且合计须等于总测试数。`);
       }
@@ -176,29 +175,39 @@
   ];
   const testColumns = [
     ['author','负责人'],['spu','SPU','text'],['testBatch','测试批次','select'],
-    ['testTotal','总测试数','count'],['materialType','素材类型'],['demandPercent','比例'],['demandQuantity','数量'],
+    ['testTotal','总测试数','count'],['materialType','素材类型'],['demandQuantity','数量'],['demandPercent','比例'],
     ['ddl','DDL'],['completedDemands','已完成需求'],['linkedDemands','关联需求数'],['createdAt','创建时间'],['createdBy','创建人']
   ];
   const testInputs = testColumns.filter(([, ,type])=>type);
   const emptyTestRow = id => ({id,testStatus:'未提交',testAllocation:[]});
-  const testAllocations = (row,submitted=false)=>Array.isArray(row.testAllocation)?row.testAllocation:submitted?legacyTestAllocations:[];
   const testPercentUnits = percent=>Math.round(percent*100);
-  const validTestPercent = percent=>typeof percent==='number'&&percent>=0&&percent<=100&&testPercentUnits(percent)/100===percent;
-  const validTestTotal = total=>Number.isSafeInteger(total)&&total>=0;
+  const validTestQuantity = quantity=>Number.isSafeInteger(quantity)&&quantity>=0;
 
-  function distributeTestPercent(allocations) {
-    if(!allocations.length)return allocations;
-    const base=Math.floor(100/allocations.length),remainder=100%allocations.length;
-    return allocations.map((allocation,index)=>({...allocation,percent:base+(index<remainder?1:0)}));
-  }
-
-  function normalizeTestPercent(input) {
+  function normalizeTestQuantity(input,label='数量') {
     const value=String(input??'').trim();
     if(!value)return null;
-    const percent=Number(value.replace(/[%％]$/,''));
-    if(!/^\d+(?:\.\d{1,2})?[%％]?$/.test(value)||!validTestPercent(percent))throw new Error('比例须在 0% 至 100% 之间，最多保留两位小数。');
-    return percent;
+    const quantity=Number(value);
+    if(!/^\d+$/.test(value)||!validTestQuantity(quantity))throw new Error(`${label}须填写非负整数。`);
+    return quantity;
   }
+  function testAllocations(row,submitted=false) {
+    const total=row.testTotal;
+    if(!Array.isArray(row.testAllocation)){
+      if(!submitted)return [];
+      const promotion=validTestQuantity(total)?Math.ceil(total*(legacyTestAllocations[0].percent/100)):null;
+      const product=promotion===null?null:Math.min(total-promotion,Math.ceil(total*(legacyTestAllocations[1].percent/100)));
+      const quantities=[promotion,product,promotion===null?null:total-promotion-product];
+      return legacyTestAllocations.map(({percent,...allocation},index)=>({...allocation,quantity:quantities[index]}));
+    }
+    return row.testAllocation.map(({percent,...allocation})=>{
+      if(Object.hasOwn(allocation,'quantity'))return allocation;
+      const units=typeof percent==='number'&&percent>=0&&percent<=100&&validTestQuantity(total)
+        ?BigInt(total)*BigInt(testPercentUnits(percent)):null;
+      const quantity=units!==null&&units%10000n===0n?Number(units/10000n):null;
+      return {...allocation,quantity};
+    });
+  }
+  const testRatio = (quantity,total)=>validTestQuantity(quantity)&&validTestQuantity(total)&&total>0?quantity/total:null;
   const clipboardListSeparator=/\r\n|[、，,；;\r\n]/;
   function normalizeTestMaterialPaste(input,options) {
     const text=String(input??'').trim();
@@ -218,22 +227,22 @@
     if(new Set(selected.map(({id})=>id)).size!==selected.length)throw new Error('素材类型不能重复。');
     return selected;
   }
-  function pasteTestPercents(allocations,input,choice) {
-    if(!allocations.length)throw new Error('请先选择素材类型，再填写比例。');
+  function pasteTestQuantities(allocations,input,choice) {
+    if(!allocations.length)throw new Error('请先选择素材类型，再填写数量。');
     if(allocations.some(({available})=>available===false))throw new Error('该行包含已移除的素材类型，请重新选择。');
     const values=String(input??'').split(clipboardListSeparator).map(value=>value.trim());
-    const percent=value=>{
-      const normalized=normalizeTestPercent(value);
-      if(normalized===null)throw new Error('已选素材类型的比例不能为空。');
+    const quantity=value=>{
+      const normalized=normalizeTestQuantity(value);
+      if(normalized===null)throw new Error('已选素材类型的数量不能为空。');
       return normalized;
     };
     if(choice&&values.length===1){
       if(!allocations.some(({key})=>key===choice))throw new Error('目标行未选择对应的素材类型。');
-      const value=percent(values[0]);
-      return {all:allocations.length===1,allocations:allocations.map(item=>item.key===choice?{...item,percent:value}:item)};
+      const value=quantity(values[0]);
+      return {all:allocations.length===1,allocations:allocations.map(item=>item.key===choice?{...item,quantity:value}:item)};
     }
-    if(values.length!==allocations.length)throw new Error('请按素材类型的显示顺序粘贴，每个类型填写一个比例。');
-    return {all:true,allocations:allocations.map((item,index)=>({...item,percent:percent(values[index])}))};
+    if(values.length!==allocations.length)throw new Error('请按素材类型的显示顺序粘贴，每个类型填写一个数量。');
+    return {all:true,allocations:allocations.map((item,index)=>({...item,quantity:quantity(values[index])}))};
   }
   function normalizeTestCell(key,input,rules=grades) {
     const value=String(input??'').trim();
@@ -247,9 +256,7 @@
       if(!grade)throw new Error('请选择有效的测试批次，选项为已启用的自评等级。');
       return grade;
     }
-    const amount=Number(value);
-    if(!Number.isSafeInteger(amount)||!/^\d+$/.test(value))throw new Error(`${label}须填写非负整数。`);
-    return amount;
+    return normalizeTestQuantity(value,label);
   }
   function testRowKey(row,rules) {
     const spu=String(row.spu??'').trim().toUpperCase();
@@ -259,21 +266,6 @@
   function duplicateTest(rows,row,rules=grades) {
     const key=testRowKey(row,rules);
     return key&&rows.filter(item=>testRowKey(item,rules)===key).length>1;
-  }
-  const testQuantityUnits = (total,percent)=>BigInt(total)*BigInt(testPercentUnits(percent));
-  function calculateTest(row,submitted=false) {
-    const total=row.testTotal;
-    const canCalculate=row.spu&&validTestTotal(total);
-    if(canCalculate&&submitted&&!Array.isArray(row.testAllocation)){
-      const promotion=Math.ceil(total*(legacyTestAllocations[0].percent/100));
-      const product=Math.min(total-promotion,Math.ceil(total*(legacyTestAllocations[1].percent/100)));
-      return {promotion,product,scene:total-promotion-product};
-    }
-    return Object.fromEntries(testAllocations(row,submitted).map(({key,percent})=>{
-      const units=canCalculate&&validTestPercent(percent)?testQuantityUnits(total,percent):null;
-      const quantity=units===null?null:Number(units/10000n)+Number(units%10000n)/10000;
-      return [key,quantity];
-    }));
   }
   function validateTest(rows,submitted=false,rules=grades) {
     const issues = [];
@@ -288,25 +280,23 @@
       const key=testRowKey(row,submitted?null:rules);
       if(key&&seen.has(key))flag('testBatch','相同 SPU 与批次已填写。');
       if(key)seen.add(key);
-      if(!validTestTotal(row.testTotal))flag('testTotal','请填写总测试数（非负整数）。');
-      if(submitted&&!Array.isArray(row.testAllocation))return;
-      const selected=testAllocations(row);
+      if(!validTestQuantity(row.testTotal))flag('testTotal','请填写总测试数（非负整数）。');
+      const selected=testAllocations(row,submitted);
       if(!selected.length){flag('materialType','请至少选择一种素材类型。');return;}
-      const complete=selected.every(({percent,available})=>validTestPercent(percent)&&(submitted||available!==false));
-      const total=complete?selected.reduce((sum,{percent})=>sum+testPercentUnits(percent),0):null;
-      if(total!==null&&total!==10000)flag('testAllocation',`比例合计须为 100%，当前为 ${total/100}%。`);
-      for(const {key:choice,label,percent,available} of selected){
+      const complete=selected.every(({quantity,available})=>validTestQuantity(quantity)&&(submitted||available!==false));
+      if(complete&&validTestQuantity(row.testTotal)){
+        const quantityTotal=selected.reduce((sum,{quantity})=>sum+quantity,0);
+        if(quantityTotal!==row.testTotal)flag('testAllocation',`各素材类型的数量合计须等于总测试数，当前合计为 ${quantityTotal}。`);
+      }
+      for(const {key:choice,label,quantity,available} of selected){
         if(!submitted&&available===false)flag('materialType',`${label}已从素材类型配置移除，请重新选择。`,choice);
-        else if(!validTestPercent(percent))flag('testAllocation',`请填写${label}的比例。`,choice);
-        else if((submitted||total===10000)&&validTestTotal(row.testTotal)&&testQuantityUnits(row.testTotal,percent)%10000n!==0n){
-          flag('testAllocation',`${label}的数量须为整数，请调整比例或总测试数。`,choice);
-        }
+        else if(!validTestQuantity(quantity))flag('testAllocation',`请填写${label}的数量（非负整数）。`,choice);
       }
     });
     return issues;
   }
 
-  window.WeeklyMaterialPlanModel = {stages,grades,gradeLabel,enabledGradeId,coverageDays,creativePercent,readGradeRules,saveGradeRules,directions,defaultSettings,fillFields,addDays,monday,period,emptyRow,calculate,normalizeCell,validate,validDeadline,biStageFor,fillStatus,planDirections,batchEntries,testAllocations,testColumns,testInputs,emptyTestRow,normalizeTestCell,normalizeTestPercent,normalizeTestMaterialPaste,pasteTestPercents,distributeTestPercent,duplicateTest,calculateTest,validateTest};
+  window.WeeklyMaterialPlanModel = {stages,grades,gradeLabel,enabledGradeId,coverageDays,creativePercent,readGradeRules,saveGradeRules,directions,defaultSettings,fillFields,addDays,monday,period,emptyRow,calculate,normalizeCell,validate,validDeadline,biStageFor,fillStatus,planDirections,batchEntries,testAllocations,testColumns,testInputs,emptyTestRow,normalizeTestCell,normalizeTestQuantity,normalizeTestMaterialPaste,pasteTestQuantities,duplicateTest,testRatio,validateTest};
 })();
 
 })();

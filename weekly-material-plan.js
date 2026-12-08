@@ -112,26 +112,21 @@
     const visibleColumns=()=>columnOptions().filter(([key])=>!hiddenColumns.includes(key));
     const preferenceKey=()=>`ai-weekly-plan-view:v1:${encodeURIComponent(currentUser.id)}:${tab}`;
     const calculatedKeys=[...inventoryKeys,'days','total','copyRatio','copy','creativeRatio','creative'];
-    const testQuantityFormat=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:4});
-    const demandQuantity=(counts,allocations)=>allocations.map(({key})=>counts[key]==null?'—':testQuantityFormat.format(counts[key])).join('\n');
+    const testPercentFormat=new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:2});
+    const testQuantityText=allocations=>allocations.map(({quantity})=>display(quantity)).join('\n');
+    const testPercentText=(allocations,total)=>allocations.map(({quantity})=>{
+      const ratio=model.testRatio(quantity,total);
+      return ratio===null?'—':testPercentFormat.format(ratio);
+    }).join('\n');
     const testFillFields=[...model.testInputs.map(([key])=>key),'testAllocation'];
-    const configuredAllocation=(option,percent=null)=>({key:`category-${option.id}`,materialCategory:option.id,label:option.label,percent});
+    const configuredAllocation=(option,quantity=null)=>({key:`category-${option.id}`,materialCategory:option.id,label:option.label,quantity});
     function allocationsFor(row,plan) {
       const saved=model.testAllocations(row,Boolean(plan.submittedAt));
       if(plan.submittedAt)return saved;
-      if(plan.demo&&row.id.startsWith('TEST-DEMO-')&&!Array.isArray(row.testAllocation)){
-        return [['Promotion',40],['ProductBenefits',30],['Lifestyle',30]].flatMap(([id,percent])=>{
-          const option=resolveTestMaterial(id);
-          return option?[configuredAllocation(option,percent)]:[];
-        });
-      }
       return saved.map(allocation=>{
         const option=resolveTestMaterial(allocation.materialCategory);
-        return option?configuredAllocation(option,allocation.percent):{...allocation,available:false};
+        return option?configuredAllocation(option,allocation.quantity):{...allocation,available:false};
       });
-    }
-    function testQuantities(row,plan,allocations) {
-      return plan.submittedAt?model.calculateTest(row,true):model.calculateTest({...row,testAllocation:allocations});
     }
     const inventoryHelp='已制作但未投放的素材。数据为创建计划时的数据统计快照。';
     const enabledGrades=()=>Object.entries(gradeRules).filter(([,rule])=>rule.enabled!==false);
@@ -163,8 +158,8 @@
           </ul></dd></div>
         </dl>`,
       materialType:'从「配置与规则」中的素材类型下拉多选。可粘贴类型名称或编码，多个类型用顿号分隔。',
-      demandPercent:'更改所选素材类型后，系统按整数百分比尽量均分。可按素材类型的显示顺序粘贴整组比例，多个比例用顿号分隔。每项都须填写，同一条 SPU 记录的比例合计须为 100%。',
-      demandQuantity:'<span>数量=<strong>总测试数x比例</strong></span>',
+      demandQuantity:'填写各素材类型的数量（非负整数）。可按显示顺序粘贴整组数量，多个数量用顿号分隔。提交时数量合计须等于总测试数。',
+      demandPercent:'<span>比例=<strong>数量/总测试数×100%</strong></span>',
       total:'总需求=日均上新需求×目标覆盖天数',
       copy:'复刻视频=总需求×复刻比例，非整数时向上取整',
       creative:'新创意=总需求×新创意比例，非整数时取总需求减去复刻视频数量',
@@ -176,7 +171,7 @@
       render:button=>{
         const key=button.dataset.weeklyHelp;
         const help=columnHelp[key];
-        if(key==='stage'||key==='demandQuantity')return help;
+        if(key==='stage'||key==='demandPercent')return help;
         return h(typeof help==='function'?help():help||'');
       }
     });
@@ -202,12 +197,18 @@
     }
     function read() {
       const raw=localStorage.getItem(storageKey);
-      if(!raw)return seed();
-      const value=JSON.parse(raw);
+      const value=raw?JSON.parse(raw):seed();
       if(!Array.isArray(value?.plans)||!value.settings)throw new Error('填报记录无法读取。');
       if(!value.testPlansInitialized){
         if(!value.plans.some(plan=>kind(plan)==='test'))value.plans.push(...seedTestPlans());
         value.testPlansInitialized=true;
+      }
+      for(const plan of value.plans){
+        if(kind(plan)!=='test'||plan.submittedAt)continue;
+        for(const row of plan.rows){
+          const demo=plan.demo&&row.id.startsWith('TEST-DEMO-');
+          if(Array.isArray(row.testAllocation)||demo)row.testAllocation=model.testAllocations(row,demo);
+        }
       }
       return value;
     }
@@ -469,12 +470,12 @@
     const allocationFields=(plan,row)=>`${rowFields(plan,row)} data-weekly-field="testAllocation"`;
     const allocationLabels=allocations=>allocations.map(({label})=>label).join('\n');
     const allocationLabelsMarkup=allocations=>allocations.map(({label})=>`<span title="${h(label)}">${h(label)}</span>`).join('')||'<span>请选择</span>';
-    const invalidTestPercent=(rowId,key)=>errors.some(issue=>issue.rowId===rowId&&issue.key==='testAllocation'&&(!issue.choice||issue.choice===key));
-    function testPercentMarkup(plan,row,allocations) {
-      return allocations.map(({label,key,percent})=>{
-        const invalid=invalidTestPercent(row.id,key);
-        return `<label><input inputmode="decimal" data-weekly-test-percent="${h(key)}" ${allocationFields(plan,row)} aria-label="${h(label)}比例" value="${h(percent??'')}"${invalid?' aria-invalid="true"':''}><span aria-hidden="true">%</span></label>`;
-      }).join('')||'<span class="weekly-test-percent-empty">—</span>';
+    const invalidTestQuantity=(rowId,key)=>errors.some(issue=>issue.rowId===rowId&&issue.key==='testAllocation'&&(!issue.choice||issue.choice===key));
+    function testQuantityMarkup(plan,row,allocations) {
+      return allocations.map(({label,key,quantity})=>{
+        const invalid=invalidTestQuantity(row.id,key);
+        return `<label><input inputmode="numeric" data-weekly-test-quantity="${h(key)}" ${allocationFields(plan,row)} aria-label="${h(label)}数量" value="${h(quantity??'')}"${invalid?' aria-invalid="true"':''}></label>`;
+      }).join('')||'<span class="weekly-test-quantity-empty">—</span>';
     }
     function testMaterialPicker(plan,row,allocations) {
       const id=`weekly-test-material-${plan.id}-${row.id}`;
@@ -489,14 +490,14 @@
     function testCell(plan,row,values,[key,label,type]) {
       const value=values[key];
       const editable=canEdit(plan);
-      const allocation=key==='materialType'||key==='demandPercent';
+      const allocation=key==='materialType'||key==='demandQuantity';
       if(allocation&&editable){
         const allocations=allocationsFor(row,plan);
         return key==='materialType'?testMaterialPicker(plan,row,allocations)
-          :`<td class="weekly-input-cell weekly-test-allocation" data-weekly-test-percent-cell data-weekly-clipboard-column="demandPercent" ${rowFields(plan,row)} tabindex="0" aria-label="整组比例">${testPercentMarkup(plan,row,allocations)}</td>`;
+          :`<td class="weekly-input-cell weekly-test-allocation" data-weekly-test-quantity-cell data-weekly-clipboard-column="demandQuantity" ${rowFields(plan,row)} tabindex="0" aria-label="整组数量">${testQuantityMarkup(plan,row,allocations)}</td>`;
       }
-      if(key==='demandQuantity'){
-        const classes=`weekly-value-lines weekly-calculated${editable?' weekly-test-draft-quantity':''}`;
+      if(key==='demandPercent'){
+        const classes=`weekly-value-lines weekly-calculated${editable?' weekly-test-draft-percent':''}`;
         return copyCell(value,classes);
       }
       const classes=key==='spu'?'weekly-spu-cell':allocation?'weekly-value-lines weekly-test-readonly-allocation':'';
@@ -510,27 +511,23 @@
       return copyCell(value,classes);
     }
     function testTotals(rows) {
-      const counts=Object.create(null);
       const included=new Map();
       let total=0;
       for(const {plan,row} of rows){
         const allocations=allocationsFor(row,plan);
-        const values=testQuantities(row,plan,allocations);
         if(typeof row.testTotal==='number')total+=row.testTotal;
-        for(const {key,label} of allocations){
-          included.set(key,{key,label});
-          counts[key]=(counts[key]??0)+(values[key]??0);
+        for(const {key,label,quantity} of allocations){
+          included.set(key,{label,quantity:(included.get(key)?.quantity??0)+(quantity??0)});
         }
       }
       const allocations=[...included.values()];
-      return {testTotal:total,materialType:allocationLabels(allocations),demandQuantity:demandQuantity(counts,allocations),...filteredDemandCounts(rows)};
+      return {testTotal:total,materialType:allocationLabels(allocations),demandQuantity:testQuantityText(allocations),...filteredDemandCounts(rows)};
     }
     function testRowValues(row,plan,records) {
       const allocations=allocationsFor(row,plan);
       return {...row,status:statusLabel(plan),planId:plan.id,author:plan.author,...planAudit(row,plan),
         testBatch:model.gradeLabel(rulesFor(plan),testBatchValue(plan,row)),materialType:allocationLabels(allocations),
-        demandPercent:allocations.map(({percent})=>percent==null?'—':`${percent}%`).join('\n'),
-        demandQuantity:demandQuantity(testQuantities(row,plan,allocations),allocations),...linkedDemandCounts(records)};
+        demandQuantity:testQuantityText(allocations),demandPercent:testPercentText(allocations,row.testTotal),...linkedDemandCounts(records)};
     }
     function testTable(plans) {
       const all=visibleRows(plans);
@@ -638,7 +635,7 @@
       if(rowNode&&row){
         const test=kind(plan)==='test';
         const values=test?testRowValues(row,plan,[]):calculationValues(row,plan,linkedRow(plan,row));
-        const keys=test?['demandQuantity']:calculatedKeys.filter(key=>!hiddenColumns.includes(key));
+        const keys=test?['demandPercent']:calculatedKeys.filter(key=>!hiddenColumns.includes(key));
         rowNode.querySelectorAll('.weekly-calculated').forEach((cell,index)=>{
           const value=values[keys[index]];
           cell.textContent=cellText(value);
@@ -691,9 +688,9 @@
         }
       }
       if(kind(plan)==='test'){
-        for(const percentInput of rowNode.querySelectorAll('[data-weekly-test-percent]')){
-          if(percentInput.validationMessage||invalidTestPercent(row.id,percentInput.dataset.weeklyTestPercent))percentInput.setAttribute('aria-invalid','true');
-          else percentInput.removeAttribute('aria-invalid');
+        for(const quantityInput of rowNode.querySelectorAll('[data-weekly-test-quantity]')){
+          if(quantityInput.validationMessage||invalidTestQuantity(row.id,quantityInput.dataset.weeklyTestQuantity))quantityInput.setAttribute('aria-invalid','true');
+          else quantityInput.removeAttribute('aria-invalid');
         }
       }
       refreshNumbers(scopedPlans(),rowNode,row,plan);
@@ -753,7 +750,7 @@
         for(const row of candidates){
           if(model.duplicateTest(plan.rows,row,currentRules))throw new Error('相同 SPU 与批次已填写。');
         }
-        const allocationPastes=new Map(changes.filter(change=>change.percentPaste).map(change=>[change.row.id,change.percentPaste]));
+        const allocationPastes=new Map(changes.filter(change=>change.quantityPaste).map(change=>[change.row.id,change.quantityPaste]));
         if(allocationPastes.size){
           const issues=validationIssues(plan).filter(issue=>allocationPastes.has(issue.rowId)&&['testAllocation','materialType'].includes(issue.key));
           const blocked=issues.find(issue=>allocationPastes.get(issue.rowId)==='all');
@@ -790,15 +787,15 @@
       const id=input.dataset.weeklyTestType;
       if(id!==undefined){
         const retained=saved.filter(item=>item.materialCategory!==id);
-        if(!input.checked)return model.distributeTestPercent(retained);
+        if(!input.checked)return retained;
         const option=testMaterialOptions().find(item=>item.id===id);
         if(!option)throw new Error('该素材类型已从配置移除，请重新选择。');
-        return model.distributeTestPercent([...retained,configuredAllocation(option)]);
+        return [...retained,configuredAllocation(option)];
       }
-      const key=input.dataset.weeklyTestPercent;
+      const key=input.dataset.weeklyTestQuantity;
       if(!saved.some(item=>item.key===key))throw new Error('素材类型已更新，请重新选择。');
-      const percent=model.normalizeTestPercent(input.value);
-      return saved.map(item=>item.key===key?{...item,percent}:item);
+      const quantity=model.normalizeTestQuantity(input.value);
+      return saved.map(item=>item.key===key?{...item,quantity}:item);
     }
     function updateCell(input) {
       const context=cellContext(input);
@@ -817,10 +814,10 @@
           const rowNode=input.closest('tr');
           rowNode.querySelector('[data-weekly-test-picker]')?.removeAttribute('aria-invalid');
           rowNode.querySelector('[data-weekly-test-labels]').innerHTML=allocationLabelsMarkup(value);
-          const percentCell=rowNode.querySelector('[data-weekly-test-percent-cell]');
-          if(percentCell)percentCell.innerHTML=testPercentMarkup(plan,row,value);
+          const quantityCell=rowNode.querySelector('[data-weekly-test-quantity-cell]');
+          if(quantityCell)quantityCell.innerHTML=testQuantityMarkup(plan,row,value);
           if(!input.checked&&previous.some(item=>item.materialCategory===input.dataset.weeklyTestType&&item.available===false))input.closest('label').remove();
-        }else input.value=(isAllocation?value.find(item=>item.key===input.dataset.weeklyTestPercent)?.percent:value)??'';
+        }else input.value=(isAllocation?value.find(item=>item.key===input.dataset.weeklyTestQuantity)?.quantity:value)??'';
         const current=scopedPlan(plan.id);
         refreshEditedCell(current,input,current.rows.find(item=>item.id===row.id));
       }catch(error){
@@ -835,35 +832,33 @@
     function clipboardCell(input) {
       const control=input.closest('[data-weekly-field],[data-weekly-clipboard-column],[data-weekly-copy-value]');
       if(!control)return null;
-      const {weeklyField,weeklyClipboardColumn,weeklyTestType,weeklyTestPercent:choice}=control.dataset;
-      const field=weeklyClipboardColumn??(weeklyField==='testAllocation'?(weeklyTestType===undefined?'demandPercent':'materialType'):weeklyField);
+      const {weeklyField,weeklyClipboardColumn,weeklyTestType,weeklyTestQuantity:choice}=control.dataset;
+      const field=weeklyClipboardColumn??(weeklyField==='testAllocation'?(weeklyTestType===undefined?'demandQuantity':'materialType'):weeklyField);
       return {control,field,choice,id:control.dataset.weeklyRow,planId:control.dataset.weeklyPlan};
     }
     function pasteAllocationTypes(row,plan,value) {
       const saved=allocationsFor(row,plan);
-      const choices=model.normalizeTestMaterialPaste(value,testMaterialOptions()).map(option=>{
+      return model.normalizeTestMaterialPaste(value,testMaterialOptions()).map(option=>{
         const previous=saved.find(item=>item.materialCategory===option.id);
-        return configuredAllocation(option,previous?.percent??null);
+        return configuredAllocation(option,previous?.quantity??null);
       });
-      const sameTypes=choices.length===saved.length&&choices.every(({key})=>saved.some(item=>item.key===key));
-      return sameTypes?choices:model.distributeTestPercent(choices);
     }
     function pasteRow({row,plan},fields,values,choice) {
       const patch={};
-      let percentPaste;
+      let quantityPaste;
       values.forEach((value,column)=>{
         const key=fields[column];
-        const allocation=kind(plan)==='test'&&['materialType','demandPercent'].includes(key);
+        const allocation=kind(plan)==='test'&&['materialType','demandQuantity'].includes(key);
         if(!canEditCell(plan,allocation?'testAllocation':key))throw new Error('粘贴范围含只读单元格。');
         if(!allocation)patch[key]=normalizeValue(plan,key,value);
         else if(key==='materialType')patch.testAllocation=pasteAllocationTypes(row,plan,value);
         else{
-          const result=model.pasteTestPercents(patch.testAllocation??allocationsFor(row,plan),value,column===0?choice:undefined);
+          const result=model.pasteTestQuantities(patch.testAllocation??allocationsFor(row,plan),value,column===0?choice:undefined);
           patch.testAllocation=result.allocations;
-          percentPaste=result.all?'all':'part';
+          quantityPaste=result.all?'all':'part';
         }
       });
-      return {row,patch,percentPaste};
+      return {row,patch,quantityPaste};
     }
     function pasteCells(event) {
       if(!event.clipboardData||!event.clipboardData.types.includes('text/plain'))return;
@@ -890,7 +885,7 @@
         const scroller=root.querySelector('.weekly-grid-scroll');
         const issue=commitCells(planId,changes);
         render();restoreGridScroll(scroller);
-        const target=choice?`[data-weekly-test-percent="${CSS.escape(choice)}"]`
+        const target=choice?`[data-weekly-test-quantity="${CSS.escape(choice)}"]`
           :control.dataset.weeklyClipboardColumn||control.hasAttribute('data-weekly-test-type')
             ?`[data-weekly-clipboard-column="${field}"]`:`[data-weekly-field="${field}"]`;
         root.querySelector(`[data-weekly-row="${CSS.escape(id)}"]${target}`)?.focus();
@@ -1283,13 +1278,13 @@
       if(!cell)return;
       const {control,field,choice,id,planId}=cell;
       let value=control.dataset.weeklyCopyValue;
-      if(field==='materialType'||field==='demandPercent'){
+      if(field==='materialType'||field==='demandQuantity'){
         const plan=scopedPlan(planId),row=plan?.rows.find(item=>item.id===id);
         if(!row)return;
         const allocations=allocationsFor(row,plan);
         if(field==='materialType')value=allocationLabels(allocations);
-        else if(choice){const percent=control.value.trim();value=!percent||/[%％]$/.test(percent)?percent:percent+'%';}
-        else value=allocations.map(({percent})=>percent==null?'':percent+'%').join('、');
+        else if(choice)value=control.value.trim();
+        else value=allocations.map(({quantity})=>quantity??'').join('、');
       }else if(field)value=control.tagName==='SELECT'?(control.value?control.selectedOptions[0]?.label:''):control.value;
       if(value===undefined)return;
       const escaped=/[\t\r\n"]/.test(value)?`"${value.replaceAll('"','""')}"`:value;
@@ -1330,7 +1325,7 @@
         if(context){
           event.preventDefault();
           const value=context.field==='testAllocation'
-            ?allocationsFor(context.row,context.plan).find(item=>item.key===input.dataset.weeklyTestPercent)?.percent
+            ?allocationsFor(context.row,context.plan).find(item=>item.key===input.dataset.weeklyTestQuantity)?.quantity
             :context.field==='testBatch'?testBatchValue(context.plan,context.row):context.row[context.field];
           input.value=value??'';
           input.setCustomValidity('');input.removeAttribute('aria-invalid');

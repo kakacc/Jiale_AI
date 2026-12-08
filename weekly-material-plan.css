@@ -63,9 +63,9 @@
 .weekly-test-options label{padding:0 6px;border-radius:4px;cursor:pointer;height:auto;min-height:32px;white-space:normal}
 .weekly-test-options label:hover{background:#edf3ff}
 .weekly-test-options [data-weekly-test-type]{flex:none;width:14px;height:14px;margin:0;accent-color:#2563eb}
-.weekly-test-allocation [data-weekly-test-percent]{width:66px;height:26px;text-align:right}
-.weekly-test-percent-empty{display:block;line-height:32px}
-.weekly-grid-table td.weekly-test-draft-quantity{line-height:32px}
+.weekly-test-allocation [data-weekly-test-quantity]{width:82px;height:26px;text-align:right}
+.weekly-test-quantity-empty{display:block;line-height:32px}
+.weekly-grid-table td.weekly-test-draft-percent{line-height:32px}
 .weekly-grid-table td.weekly-empty{height:118px;text-align:center;color:#667085}
 .weekly-grid-table .text-button{color:#235abb;font-size:12px}
 .weekly-config-form{display:grid;gap:12px}
