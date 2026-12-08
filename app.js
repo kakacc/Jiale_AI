@@ -1,25 +1,39 @@
 (() => {
   const localStorage = window.aiMaterialStandaloneStorage;
-(async () => {
+window.aiMaterialPrototypeReady = (async () => {
   'use strict';
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const currentPrototypeVersion = '1.0.1';
+  const currentPrototypeVersion = '1.2.0';
+  const testingPrototypeVersion = '1.0.1'; // Keep the existing V1.1.0 URL and storage scope.
   const historicalPrototypeVersion = '1.0.0';
   const managementRoutes = {'#/permission/department':'departments','#/permission/user':'users','#/permission/menu':'menus'};
   const managementViews = Object.values(managementRoutes);
   const requestedPrototypeVersion = new URLSearchParams(location.search).get('version');
   const historicalPrototype = requestedPrototypeVersion === historicalPrototypeVersion
     || (!requestedPrototypeVersion && Object.hasOwn(managementRoutes, location.hash));
-  const prototypeVersion = historicalPrototype ? historicalPrototypeVersion : currentPrototypeVersion;
+  const prototypeVersion = historicalPrototype ? historicalPrototypeVersion
+    : [testingPrototypeVersion, '1.1.0'].includes(requestedPrototypeVersion) ? testingPrototypeVersion : currentPrototypeVersion;
+  const splitDemandNavigation = prototypeVersion === currentPrototypeVersion;
+  const annotationExport = document.documentElement.hasAttribute('data-annotation-export');
+  const useAnnotationPreview = splitDemandNavigation && (annotationExport || typeof window.startPrototypeAnnotationPreview === 'function');
+  if (useAnnotationPreview) {
+    document.body.classList.add('annotation-preview');
+    $('.prototype-control-deck').setAttribute('aria-label', '切换原型版本');
+    $$('[data-prototype-mode]').forEach(button => { button.disabled = true; });
+  }
+  const demandRecordTabs = {demandRecords:'list', demandMaterials:'materials', demandAdvertising:'ads'};
+  const currentDemandViews = ['weeklyMaterialPlan', 'demandMaterials', 'demandAdvertising', 'materialDemandSettings'];
 
-  function prototypeDemandStorageKey(legacyKey) {
-    if (historicalPrototype) return legacyKey;
-    const key = `${legacyKey}:${prototypeVersion}`;
+  function prototypeDemandStorageKey(legacyKey, scope = '') {
+    const suffix = scope ? `:${scope}` : '';
+    if (historicalPrototype) return legacyKey + suffix;
+    const key = `${legacyKey}:${prototypeVersion}${suffix}`;
     try {
       if (localStorage.getItem(key) === null) {
-        const previous = localStorage.getItem(legacyKey);
+        const previous = (splitDemandNavigation ? localStorage.getItem(`${legacyKey}:${testingPrototypeVersion}${suffix}`) : null)
+          ?? localStorage.getItem(legacyKey + suffix);
         if (previous !== null) localStorage.setItem(key, previous);
       }
     } catch { /* The caller handles unavailable storage using the versioned key. */ }
@@ -85,6 +99,7 @@
 
   async function fetchSharedDesignState() {
     if (!sharedDesignStateEndpoint) return null;
+    if (annotationExport) return null;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 1200);
     try {
@@ -102,6 +117,7 @@
 
   async function persistSharedDesignStateNow() {
     if (!sharedDesignStateEndpoint) return true;
+    if (annotationExport) return true;
     clearTimeout(sharedDesignPersistTimer);
     sharedDesignPersistTimer = 0;
     try {
@@ -119,12 +135,14 @@
 
   function queueSharedDesignStatePersist() {
     if (!sharedDesignStateEndpoint) return;
+    if (annotationExport) return;
     clearTimeout(sharedDesignPersistTimer);
     sharedDesignPersistTimer = setTimeout(() => { persistSharedDesignStateNow(); }, 320);
   }
 
   function beaconSharedDesignState() {
     if (!sharedDesignStateEndpoint) return;
+    if (annotationExport) return;
     clearTimeout(sharedDesignPersistTimer);
     sharedDesignPersistTimer = 0;
     const body = JSON.stringify({ version:1, savedAt:new Date().toISOString(), state:designState });
@@ -158,6 +176,7 @@
 
   async function persistSharedPrototypeContentStateNow() {
     if (!sharedPrototypeContentEndpoint) return true;
+    if (annotationExport) return true;
     clearTimeout(sharedPrototypeContentPersistTimer);
     sharedPrototypeContentPersistTimer = 0;
     try {
@@ -175,12 +194,14 @@
 
   function queueSharedPrototypeContentStatePersist() {
     if (!sharedPrototypeContentEndpoint) return;
+    if (annotationExport) return;
     clearTimeout(sharedPrototypeContentPersistTimer);
     sharedPrototypeContentPersistTimer = setTimeout(() => { persistSharedPrototypeContentStateNow(); }, 320);
   }
 
   function beaconSharedPrototypeContentState() {
     if (!sharedPrototypeContentEndpoint) return;
+    if (annotationExport) return;
     clearTimeout(sharedPrototypeContentPersistTimer);
     sharedPrototypeContentPersistTimer = 0;
     const body = JSON.stringify(sharedPrototypeContentPayload());
@@ -203,11 +224,12 @@
     return value;
   }
 
-  const viewNames = { workbench:'工作台', demands:'视觉需求', demandRecords:'视觉需求', workspace:'新建任务', tasks:'任务与消耗', assets:'素材库', templates:'原型库', usage:'用量统计', permissions:'节点权限', departments:'部门管理', users:'用户管理', menus:'菜单管理' };
+  const viewNames = { workbench:'工作台', demands:'视觉需求', weeklyMaterialPlan:'周度素材计划', demandRecords:'视觉需求', demandMaterials:'素材', demandAdvertising:'广告命名', materialDemandSettings:'配置与规则', workspace:'新建任务', tasks:'任务与消耗', assets:'素材库', templates:'原型库', usage:'用量统计', permissions:'节点权限', departments:'部门管理', users:'用户管理', menus:'菜单管理' };
   let departmentManager = null;
   let userManager = null;
   let menuManager = null;
   let visualDemandRecordsManager = null;
+  let weeklyMaterialPlan = null;
   const nodeMap = {
     clean: { name:'商品重塑', tokens:1200, desc:'样板图/人台图生成高端3D透明底图', model:'GPT Image 2', suffix:'清理结果' },
     scene: { name:'场景生成', tokens:2800, desc:'将素材放入指定人物、环境或营销场景', model:'GPT Image 2', suffix:'场景结果' },
@@ -736,6 +758,7 @@
     businessChannel:optionPairs([['DTC'],['AMZ'],['OTHER','其它']]),
     productLevel:optionPairs([['NA','无'],['NEW','新品'],['POTENTIAL','潜力品'],['BESTSELLER','旺销'],['HERO','爆品']]),
     demandSource:optionPairs([['MATERIALREQUEST','素材下需'],['DAILYPLAN','日常安排']]),
+    demandDirection:optionPairs([['VideoReplication','复刻视频'],['NewCreative','新创意']]),
     channelCategory:optionPairs([['PaidSocial','Paid Social'],['WEB'],['Email'],['PaidSearch','Paid Search'],['AMZ','拍摄协助'],['AMZ2','页面调性'],['OTH']]),
     materialType:optionPairs([['IMG'],['VID'],['GIF']]),
     expression:optionPairs([['ShootPD','实拍纯产品'],['AIPD','AI纯产品'],['TTS-UGC','TTS口播'],['IGUGC','IG原生口播'],['Sale','促销贴文'],['New','新品预告'],['ShootMP','实拍模拍'],['AIMP','AI模拍'],['Remix','混剪&拼接'],['Campaign','Campaign系列'],['Flow','Flow系列'],['UI','网站UI'],['MarketingTheme','营销主题'],['ModelRetouch','模特修图'],['AIUGC','AI-UGC口播']]),
@@ -765,15 +788,18 @@
   const influencerExpressionOptions = optionPairs([['TTSUGC','TTS口播'],['IGUGC','IG原生口播']]);
   const commonDemandOptionFields = ['businessChannel','productLevel','demandSource','channelCategory','materialType','mainSellingPoint','scene','secondarySellingPoint','bodyType','priority'];
   const demandOptionTypeTabs = historicalPrototype ? [] : window.VisualDemandRecordsModel.currentDemandTypes;
+  const demandOptionFieldsForType = type => splitDemandNavigation && type === 'visual-team'
+    ? [expressionFieldsByDemandType[type],'demandDirection'] : [expressionFieldsByDemandType[type]];
   const demandOptionFieldLabels = {
     businessChannel:'业务渠道', channelCategory:'渠道归类', productLevel:'产品级别', demandSource:'需求来源', materialType:'素材格式', expression:'表达方式', mainSellingPoint:'主卖点', secondarySellingPoint:'辅助卖点', scene:'场景', bodyType:'模特体型', priority:'优先级', materialCategory:'素材类型', adPage:'投放主页', adMaterialSource:'素材来源', campaignType:'广告系列类型', sublevelType:'子层级类型',
-    ...Object.fromEntries(demandOptionTypeTabs.map(({value}) => [expressionFieldsByDemandType[value],'表达方式']))
+    ...Object.fromEntries(demandOptionTypeTabs.map(({value}) => [expressionFieldsByDemandType[value],'表达方式'])),
+    ...(splitDemandNavigation ? {demandDirection:'需求方向'} : {})
   };
   const demandOptionModules = [
     {key:'shared', label:'公共', fields:historicalPrototype ? ['materialCategory'] : ['materialCategory',...commonDemandOptionFields]},
     {key:'demand', label:'视觉需求', fields:historicalPrototype
       ? [...commonDemandOptionFields.slice(0,5),'expression',...commonDemandOptionFields.slice(5)]
-      : Object.values(expressionFieldsByDemandType)},
+      : demandOptionTypeTabs.flatMap(({value}) => demandOptionFieldsForType(value))},
     {key:'advertising', label:'广告命名', fields:['adPage','adMaterialSource','campaignType','sublevelType']}
   ];
   const demandOptionIdentityOverrides = {
@@ -1308,8 +1334,12 @@
     return dialog;
   }
   function isBusinessDialogElement(element) { return Boolean(businessDialogRoot(element)); }
+  // The three menu entries reuse the original records surface and its saved annotations.
+  function activePageContext() {
+    return Object.hasOwn(demandRecordTabs, activeView) ? 'demandRecords' : activeView;
+  }
   function editableContext(element) {
-    return element.closest('.view')?.dataset.page || (isBusinessDialogElement(element) ? activeView : 'global');
+    return element.closest('.view')?.dataset.page || (isBusinessDialogElement(element) ? activePageContext() : 'global');
   }
   function safeKeyPart(value) {
     const text = String(value || '').trim();
@@ -2527,6 +2557,7 @@
     syncBusinessDialogHorizontalScroll();
   }
   function setPrototypeMode(mode) {
+    if (useAnnotationPreview) mode = 'experience';
     if (!['experience','compare'].includes(mode)) mode = 'experience';
     if (designMode && mode !== 'copy') {
       commitSelectedEditableValue();
@@ -2546,7 +2577,7 @@
     $('#specEditor').hidden = !specOpen;
     $$('[data-prototype-mode]').forEach(button => button.classList.toggle('active', button.dataset.prototypeMode === mode));
     $$('[data-governance-verb]').forEach(label => { label.textContent = mode === 'spec' ? '编辑' : '查看'; });
-    if (designMode) $('#editorPageSelect').value = activeView;
+    if (designMode) $('#editorPageSelect').value = activePageContext();
     if (!designMode) {
       clearEditableSelection();
     } else {
@@ -2556,7 +2587,7 @@
     if (specOpen) {
       applySpecEditorWidth();
       requestAnimationFrame(syncSpecSidebarHorizontalScroll);
-      $('#specPageSelect').value = activeView;
+      $('#specPageSelect').value = activePageContext();
       $('#specModeEyebrow').textContent = mode === 'spec' ? 'PROTOTYPE SPEC' : 'TECH REVIEW';
       $('#specEditorTitle').textContent = mode === 'spec' ? '原型说明' : '技术查看';
       selectedSpecTarget?.classList.remove('spec-selected');
@@ -2860,11 +2891,17 @@
 
   function showView(name) {
     if (!historicalPrototype && managementViews.includes(name)) return;
+    if (!splitDemandNavigation && currentDemandViews.includes(name)) return;
     const requestedTaskTab = name === 'usage' ? 'usage' : name === 'tasks' ? 'records' : null;
     const targetView = name === 'usage' ? 'tasks' : name;
     activeView = viewNames[targetView] ? targetView : 'workspace';
-    $$('.view').forEach(view => view.classList.toggle('active', view.dataset.page === activeView));
-    $$('.sub-nav').forEach(button => button.classList.toggle('active', button.dataset.view === activeView && button.closest('[data-ai-edition]')?.dataset.aiEdition === activeAiEdition));
+    $$('.view').forEach(view => view.classList.toggle('active', view.dataset.page === activePageContext()));
+    $$('.sub-nav[data-view]').forEach(button => {
+      const selected = button.dataset.view === activeView && button.closest('[data-ai-edition]')?.dataset.aiEdition === activeAiEdition;
+      button.classList.toggle('active', selected);
+      if (selected) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
     const demandView = $('[data-page="demands"]');
     const demandUnavailable = activeAiEdition === 'phase1' && activeView === 'demands';
     demandView?.classList.toggle('phase1-feature-unavailable', demandUnavailable);
@@ -2875,15 +2912,16 @@
     const isMenuView = activeView === 'menus';
     const isManagementView = isDepartmentView || isUserView || isMenuView;
     const managementHash = isMenuView ? '#/permission/menu' : isUserView ? '#/permission/user' : '#/permission/department';
-    document.title = `BI-Dashboard - ${isManagementView ? viewNames[activeView] : aiEditionLabel()}`;
+    const moduleLabel = isManagementView ? '权限管理' : aiEditionLabel();
+    document.title = `BI-Dashboard - ${isManagementView ? viewNames[activeView] : moduleLabel}`;
     if (isManagementView || Object.hasOwn(managementRoutes, location.hash)) {
       const url = new URL(location.href);
       if (historicalPrototype && location.protocol !== 'file:') url.searchParams.set('version', historicalPrototypeVersion);
       url.hash = isManagementView ? managementHash : '';
       if (url.href !== location.href) history.replaceState(null, '', url.href);
     }
-    $('#breadcrumbModule').textContent = isManagementView ? '权限管理' : aiEditionLabel();
-    $('#activeAiTab').textContent = isManagementView ? `♙ ${viewNames[activeView]}` : `✦ ${aiEditionLabel()}`;
+    $('#breadcrumbModule').textContent = moduleLabel;
+    $('#activeAiTab').textContent = isManagementView ? `♙ ${viewNames[activeView]}` : `✦ ${moduleLabel}`;
     $('#openDepartmentManagement').classList.toggle('active', isDepartmentView);
     $('#openUserManagement').classList.toggle('active', isUserView);
     $('#openMenuManagement').classList.toggle('active', isMenuView);
@@ -2892,7 +2930,9 @@
     scrollBusinessCanvasTop();
     if (activeView === 'workbench') renderWorkbench();
     if (activeView === 'demands' && !demandUnavailable) renderVisualDemands();
-    if (activeView === 'demandRecords') visualDemandRecordsManager?.render();
+    if (Object.hasOwn(demandRecordTabs, activeView)) visualDemandRecordsManager?.render(splitDemandNavigation ? demandRecordTabs[activeView] : undefined);
+    if (activeView === 'weeklyMaterialPlan') weeklyMaterialPlan?.render();
+    if (activeView === 'materialDemandSettings') renderMaterialDemandSettings();
     if (activeView === 'templates') {
       if (activePrototypeTab === 'config') renderTemplates($('#templateSearch').value.trim());
       else renderPrototypeLibrary();
@@ -2903,10 +2943,10 @@
     if (isUserView) userManager?.render();
     if (isMenuView) menuManager?.render();
     if (activeView === 'workspace') updateVisualDemandSourceBanner();
-    if (designMode) $('#editorPageSelect').value = activeView;
+    if (designMode) $('#editorPageSelect').value = activePageContext();
     refreshEditableElements();
     if (prototypeMode === 'spec' || prototypeMode === 'compare') {
-      $('#specPageSelect').value = activeView;
+      $('#specPageSelect').value = activePageContext();
       selectedSpecTarget?.classList.remove('spec-selected');
       selectedSpecTarget = null;
       specPanelView = 'list';
@@ -2914,7 +2954,7 @@
     }
   }
   function aiEditionLabel(edition = activeAiEdition) {
-    return { phase1:'AI素材（P1）', full:'AI素材（P2）', main:'AI素材' }[edition] || 'AI素材';
+    return { phase1:'AI素材（P1）', full:'AI素材（P2）', main:splitDemandNavigation ? '素材需求' : 'AI素材' }[edition] || 'AI素材';
   }
   function setAiEdition(edition) {
     activeAiEdition = ['phase1','full','main'].includes(edition) ? edition : 'full';
@@ -4053,6 +4093,7 @@
       <div class="demand-form-section"><div class="demand-form-section-title"><b>基础信息</b><span>带 * 为必填项</span></div><div class="demand-form-grid">
         <label class="field demand-form-wide"><span class="field-label">需求名称 <em class="required-mark">*</em></span><input name="title" maxlength="120" value="${escapeHtml(item.title || '')}" placeholder="例如：秋冬新品 Paid Social 短视频" required></label>
         <label class="field"><span class="field-label">需求SPU <em class="required-mark">*</em></span><input name="spu" value="${escapeHtml(item.spu || '')}" placeholder="输入 SPU 或项目编号" required></label>
+        ${splitDemandNavigation && item.demandType === 'visual-team' ? `<label class="field"><span class="field-label">需求方向 <em class="required-mark">*</em></span><select name="demandDirection" required>${demandOptionMarkup('demandDirection', item.demandDirection)}</select></label>` : ''}
         <label class="field"><span class="field-label">业务渠道 <em class="required-mark">*</em></span><select name="businessChannel" id="demandBusinessChannel" required>${demandOptionMarkup('businessChannel', business)}</select></label>
         <label class="field"><span class="field-label">产品级别 ${demandFieldHelpMarkup('爆品Top5，旺销Top5-10，潜力Top10-20')} <em class="required-mark">*</em></span><select name="productLevel" required>${demandOptionMarkup('productLevel', productLevel)}</select></label>
         <label class="field"><span class="field-label">需求来源 ${demandFieldHelpMarkup('1.视觉组提起 (按产品的级别)\n2.素材下需 (提需方发起)')} <em class="required-mark">*</em></span><select name="demandSource" required>${demandOptionMarkup('demandSource', demandSource)}</select></label>
@@ -4288,6 +4329,10 @@
     </div>`;
   }
   function openDemandOptionManager() {
+    if(splitDemandNavigation)showView('materialDemandSettings');
+    else mountDemandOptionManager();
+  }
+  function mountDemandOptionManager(host) {
     const workingConfig = JSON.parse(JSON.stringify(demandOptionConfig));
     const editableFields = demandOptionModules.flatMap(module => module.fields);
     editableFields.forEach(field => {
@@ -4298,10 +4343,10 @@
     const selectedDimensions = Object.fromEntries(demandOptionModules.map(module => [module.key,module.fields[0]]));
     let activeField = selectedDimensions[activeModule.key];
     const visibleFields = () => activeModule.key === 'demand' && activeDemandType
-      ? [expressionFieldsByDemandType[activeDemandType]] : activeModule.fields;
+      ? demandOptionFieldsForType(activeDemandType) : activeModule.fields;
     const selectDimension = field => {
       activeModule = demandOptionModules.find(module => module.fields.includes(field));
-      const type = demandOptionTypeTabs.find(({value}) => expressionFieldsByDemandType[value] === field);
+      const type = demandOptionTypeTabs.find(({value}) => demandOptionFieldsForType(value).includes(field));
       if (type) activeDemandType = type.value;
       activeField = field;
       selectedDimensions[activeModule.key] = field;
@@ -4335,7 +4380,8 @@
     };
     const tabs = demandOptionModules.map(module => `<button id="demandOptionTab-${module.key}" type="button" role="tab" data-demand-option-module="${module.key}" aria-controls="demandOptionModulePanel">${module.label}</button>`).join('');
     const typeTabs = demandOptionTypeTabs.map(({value,label}) => `<button id="demandOptionType-${value}" type="button" role="tab" data-demand-option-type="${value}" aria-controls="demandOptionTypePanel">${label}</button>`).join('');
-    openDialog('配置维度选项值','删除选项后保留已有记录的显示，修改会同步到相关模块。',`<div class="demand-option-manager dialog-wide-content"><div class="demand-option-tabs" role="tablist" aria-label="维度所属模块">${tabs}</div><div id="demandOptionModulePanel" role="tabpanel">${typeTabs ? `<div id="demandOptionTypeTabs" class="demand-option-type-tabs" role="tablist" aria-label="需求类型" hidden>${typeTabs}</div>` : ''}<div id="demandOptionTypePanel" class="demand-option-layout"><aside class="demand-option-dimensions"><div><span>维度</span><b>选择需配置的维度</b></div><div id="demandOptionDimensions"></div><p id="demandOptionScopeNote">新增选项默认对全部业务渠道可用。</p></aside><section class="demand-option-values-panel"><div class="demand-option-values-head"><div><span>维度选项值</span><b id="demandOptionActiveLabel"></b></div></div><div id="demandOptionItems"></div><div class="demand-option-add"><input id="newDemandOptionIdentifier" maxlength="64" pattern="[A-Za-z0-9-]+" title="仅支持英文字母、数字和连字符" placeholder="英文标识，如 Campaign"><input id="newDemandOptionLabel" maxlength="40" placeholder="中文显示，如 Campaign系列"><button class="button secondary" type="button" id="addDemandOption">新增选项值</button></div></section></div></div></div>`,'保存配置',() => {
+    const markup=`<div class="demand-option-manager dialog-wide-content"><div class="demand-option-tabs" role="tablist" aria-label="维度所属模块">${tabs}</div><div id="demandOptionModulePanel" role="tabpanel">${typeTabs ? `<div id="demandOptionTypeTabs" class="demand-option-type-tabs" role="tablist" aria-label="需求类型" hidden>${typeTabs}</div>` : ''}<div id="demandOptionTypePanel" class="demand-option-layout"><aside class="demand-option-dimensions"><div><span>维度</span><b>选择需配置的维度</b></div><div id="demandOptionDimensions"></div><p id="demandOptionScopeNote">新增选项默认对全部业务渠道可用。</p></aside><section class="demand-option-values-panel"><div class="demand-option-values-head"><div><span>维度选项值</span><b id="demandOptionActiveLabel"></b></div></div><div id="demandOptionItems"></div><div class="demand-option-add"><input id="newDemandOptionIdentifier" maxlength="64" pattern="[A-Za-z0-9-]+" title="仅支持英文字母、数字和连字符" placeholder="英文标识，如 Campaign"><input id="newDemandOptionLabel" maxlength="40" placeholder="中文显示，如 Campaign系列"><button class="button secondary" type="button" id="addDemandOption">新增选项值</button></div></section></div></div></div>`;
+    function saveConfig() {
       $$('[data-demand-option-identifier-index]', manager).forEach(input => { const option = workingConfig[activeField]?.[Number(input.dataset.demandOptionIdentifierIndex)]; if (option) option.id = input.value.trim(); });
       $$('[data-demand-option-label-index]', manager).forEach(input => { const option = workingConfig[activeField]?.[Number(input.dataset.demandOptionLabelIndex)]; if (option) option.label = input.value.trim(); });
       const invalid = validateWorkingConfig();
@@ -4350,10 +4396,17 @@
       });
       rememberDemandOptionConfig(demandOptionConfig, nextConfig, renames);
       demandOptionConfig = nextConfig;
-      persistDemandOptions(); closeDialog(); renderVisualDemands(); renderAssets($('#assetSearch')?.value.trim() || ''); visualDemandRecordsManager?.render(); toast('维度选项值已保存，存量显示已同步');
-    });
-    const body = $('#dialogBody');
-    const manager = $('.demand-option-manager', body);
+      persistDemandOptions();
+      if(!host)closeDialog();
+      renderVisualDemands(); renderAssets($('#assetSearch')?.value.trim() || ''); visualDemandRecordsManager?.render(); toast('维度选项值已保存，存量显示已同步');
+    }
+    if(host){
+      host.innerHTML=markup+'<div class="material-settings-footer"><button type="button" class="button primary" data-save-demand-options>保存配置</button></div>';
+      $('[data-save-demand-options]',host).addEventListener('click',saveConfig);
+    }else{
+      openDialog('配置维度选项值','删除选项后保留已有记录的显示，修改会同步到相关模块。',markup,'保存配置',saveConfig);
+    }
+    const manager = $('.demand-option-manager', host||$('#dialogBody'));
     const moduleButtons = $$('[data-demand-option-module]', manager);
     const typeButtons = $$('[data-demand-option-type]', manager);
     const updateTabs = (buttons, selectedId) => buttons.forEach(button => {
@@ -4450,6 +4503,50 @@
       if ((workingConfig[activeField] || []).length <= 1) { toast('每个维度至少保留一个选项值', 'warning'); return; }
       workingConfig[activeField].splice(index,1); if (workingConfig.scopes?.[activeField]) delete workingConfig.scopes[activeField][option.id]; renderAll();
     });
+  }
+  function mountMaterialRules(root) {
+    root.innerHTML=`<div class="demand-option-type-tabs" role="tablist" aria-label="规则分类">
+      <button type="button" role="tab" id="material-rules-tab-weekly" aria-selected="true" aria-controls="material-rules-pane-weekly">周度素材计划</button>
+    </div>
+    <section id="material-rules-pane-weekly" role="tabpanel" aria-labelledby="material-rules-tab-weekly"></section>`;
+    window.mountWeeklyGradeRules($('#material-rules-pane-weekly',root),{escapeHtml,toast});
+  }
+  function materialSettingsSections() {
+    const allowed=code=>currentUserContext.isOrgAdmin||currentUserContext.permissions?.includes(code);
+    return [
+      {key:'dimensions',label:'配置维度选项值',allowed:allowed('demand:config:manage'),mount:mountDemandOptionManager},
+      {key:'rules',label:'规则',allowed:allowed('weekly-plan:manage'),mount:mountMaterialRules}
+    ].filter(section=>section.allowed);
+  }
+  function renderMaterialDemandSettings() {
+    const root=$('#materialDemandSettings');
+    if(root.dataset.initialized)return;
+    const sections=materialSettingsSections();
+    if(!sections.length){root.innerHTML='<p class="vd-alert">当前账号无配置权限。</p>';return;}
+    root.dataset.initialized='true';
+    root.innerHTML=`<div class="vd-main-tabs vd-page-tabs" role="tablist" aria-label="配置与规则">${sections.map(({key,label})=>`<button type="button" role="tab" id="material-settings-tab-${key}" data-material-settings-tab="${key}" aria-controls="material-settings-pane-${key}">${label}</button>`).join('')}</div>${sections.map(({key})=>`<section class="material-settings-content" id="material-settings-pane-${key}" role="tabpanel" aria-labelledby="material-settings-tab-${key}" hidden></section>`).join('')}`;
+    const buttons=$$('[data-material-settings-tab]',root);
+    function select(key) {
+      for(const section of sections){
+        const active=section.key===key;
+        const button=$('#material-settings-tab-'+section.key,root);
+        const pane=$('#material-settings-pane-'+section.key,root);
+        button.classList.toggle('active',active);
+        button.setAttribute('aria-selected',String(active));
+        button.tabIndex=active?0:-1;
+        pane.hidden=!active;
+        if(active&&!pane.dataset.mounted){section.mount(pane);pane.dataset.mounted='true';}
+      }
+    }
+    buttons.forEach((button,index)=>{
+      button.addEventListener('click',()=>select(button.dataset.materialSettingsTab));
+      button.addEventListener('keydown',event=>{
+        const next={ArrowLeft:(index+buttons.length-1)%buttons.length,ArrowRight:(index+1)%buttons.length,Home:0,End:buttons.length-1}[event.key];
+        if(next===undefined)return;
+        event.preventDefault();buttons[next].click();buttons[next].focus();
+      });
+    });
+    select(sections[0].key);
   }
   function ensureSelectOption(select, value) {
     if (!select || !value) return;
@@ -6719,7 +6816,9 @@
   }
 
   $$('.sub-nav[data-view]').forEach(button => button.addEventListener('click', () => {
-    setAiEdition(button.closest('[data-ai-edition]')?.dataset.aiEdition || 'full');
+    if (splitDemandNavigation && activeView === 'demandRecords' && visualDemandRecordsManager?.finishEditing() === false) return;
+    const edition = button.closest('[data-ai-edition]')?.dataset.aiEdition;
+    if (edition) setAiEdition(edition);
     showView(button.dataset.view);
   }));
   $$('[data-go]').forEach(button => button.addEventListener('click', () => {
@@ -7161,7 +7260,13 @@
     if (prototypeMode === 'spec') { event.preventDefault(); saveSpecs(); }
   });
   $('#refreshPage').addEventListener('click', () => { showView(activeView === 'tasks' && activeTaskRecordTab === 'usage' ? 'usage' : activeView); toast('页面数据已刷新'); });
-  $('#prototypeInfo').addEventListener('click', () => openDialog('原型使用说明','面向产品、业务与研发的协作原型',`<div class="progress-list"><p><b>纯体验：</b>业务、产品和研发无干扰体验完整功能流程。</p><p><b>技术查看：</b>使用独立青绿色原型标识，研发与产品可在操作页面时对照组件说明。</p><p><b>动态数据优先：</b>生成视角、跨版本预选总数、版本号及已消耗总额度始终以当前任务实际数据为准，不受“编辑文字”中的历史修改影响。</p><p><b>逐步执行：</b>当前节点生成至少一份素材后，才可进入下一节点。</p><p><b>额度治理：</b>人民币额度可追溯到任务、节点与每次生成的执行阶段。</p></div>`,'我知道了',closeDialog));
+  $('#prototypeInfo').addEventListener('click', () => {
+    if (useAnnotationPreview) {
+      openDialog('原型使用说明', '页面标注', '<div class="progress-list"><p>点击右侧工具栏的「＋」，选择页面区域并填写注记。通过标注目录可以切换页面并查看注记。完成后点击工具栏底部的「保存」，将带注记的原型另存为 HTML 文件。</p></div>', '我知道了', closeDialog);
+      return;
+    }
+    openDialog('原型使用说明','面向产品、业务与研发的协作原型',`<div class="progress-list"><p><b>纯体验：</b>业务、产品和研发无干扰体验完整功能流程。</p><p><b>技术查看：</b>使用独立青绿色原型标识，研发与产品可在操作页面时对照组件说明。</p><p><b>逐步执行：</b>当前节点生成至少一份素材后，才可进入下一节点。</p><p><b>额度治理：</b>人民币额度可追溯到任务、节点与每次生成的执行阶段。</p></div>`,'我知道了',closeDialog);
+  });
   $('#orgSelect').addEventListener('change', markDirty); $('#requesterSelect').addEventListener('change', markDirty); $('#businessLineSelect').addEventListener('change', markDirty); $('#taskName').addEventListener('input', () => { $('#nameCount').textContent = $('#taskName').value.length.toLocaleString('zh-CN'); markDirty(); });
   $$('.node-check input').forEach(input => input.addEventListener('change', () => { if (input.disabled) return; input.closest('.node-card').classList.toggle('selected', input.checked); updateWorkflow(); }));
   $$('.node-card').forEach(card => card.addEventListener('click', event => {
@@ -7622,7 +7727,29 @@
     }];
     return assetNamingState(row,{producerLabel:usesPostNumber?'帖子编号':'制作人',dateLabel:'完成日期',requireProductionInfo:true,demandType:demand.demandType});
   }
-  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,storageKey:prototypeDemandStorageKey});
+  const openDemandRecordTab = splitDemandNavigation
+    ? tab => showView(Object.keys(demandRecordTabs).find(view => demandRecordTabs[view] === tab)) : null;
+  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab});
+  const mainMenuTitle = $('[data-editor-record-key="ai-main-menu-title-v1"]');
+  mainMenuTitle.textContent = aiEditionLabel('main');
+  if (splitDemandNavigation) mainMenuTitle.dataset.editorRecordKey = 'material-demands-menu-title-v120';
+  $$('.sub-nav[data-view]').forEach(button => {
+    if (currentDemandViews.includes(button.dataset.view)) button.hidden = !splitDemandNavigation;
+    if (button.dataset.view === 'materialDemandSettings' && splitDemandNavigation) button.hidden = !materialSettingsSections().length;
+  });
+  if (splitDemandNavigation) {
+    const legacyOptionButton=$('#manageDemandOptions');
+    if(legacyOptionButton)legacyOptionButton.hidden=true;
+    weeklyMaterialPlan = window.createWeeklyMaterialPlan({
+      openDialog, closeDialog, toast, escapeHtml,
+      currentUser:currentUserContext, visualDemands:visualDemandRecordsManager,
+      testMaterialOptions:()=>demandOptionsFor('materialCategory'),
+      resolveTestMaterial:id=>currentDemandOption('materialCategory',id)
+    });
+    $$('#editorPageSelect,#specPageSelect').forEach(select => {
+      for(const page of ['weeklyMaterialPlan','materialDemandSettings'])select.add(new Option(viewNames[page],page));
+    });
+  }
   $('#permissionManagementNav').hidden = !historicalPrototype;
   if (!historicalPrototype) {
     $$('#editorPageSelect option,#specPageSelect option').forEach(option => {
@@ -7653,6 +7780,122 @@
   };
   window.addEventListener('hashchange',openManagementRoute);
   if (!openManagementRoute()) showView('demandRecords');
+
+  function setupAnnotationEditor() {
+    const tabAttributes = [
+      'data-weekly-tab', 'data-vd-demand-type', 'data-vd-ad-platform-tab',
+      'data-library-tab', 'data-material-settings-tab',
+      'data-demand-option-module', 'data-demand-option-type'
+    ];
+    const closeButtons = {
+      vgDrawer: '[data-drawer-close]',
+      vdMaterialDrawer: '[data-material-close]',
+      mediaPreviewDialog: '#closeMediaPreview',
+      mainDialog: '.dialog-close'
+    };
+    const pageId = () => `${activeAiEdition}:${activeView}`;
+    const pageTabs = () => tabAttributes.flatMap(attribute => {
+      const tab = $(`.view.active [${attribute}][aria-selected="true"]`);
+      return tab?.getClientRects().length ? [[attribute, tab.getAttribute(attribute)]] : [];
+    });
+    const visibleDialog = () => $$('dialog:modal').at(-1) || $('#mediaPreviewDialog[open]') || $('#mainDialog[open]');
+    const drawerRecord = dialog => $('.vg-drawer-head span', dialog)?.textContent.trim() || '';
+    function dialogState() {
+      const dialog = visibleDialog();
+      if (!dialog) return null;
+      if (dialog.id === 'vgDrawer') {
+        return [dialog.id, drawerRecord(dialog), $('[data-drawer-tab].active', dialog)?.dataset.drawerTab || ''];
+      }
+      if (dialog.id === 'vdMaterialDrawer') return [dialog.id, drawerRecord(dialog).replace(/^素材详情 · /, '')];
+      return [dialog.id, dialog.dataset.businessDialogKey || '', $('#dialogSubtitle', dialog)?.textContent || ''];
+    }
+    function context() {
+      const tabs = pageTabs();
+      const dialog = dialogState();
+      return tabs.length || dialog ? JSON.stringify([pageId(), tabs, dialog]) : pageId();
+    }
+    function openPage(id) {
+      const button = $(`.sub-nav[data-route="${CSS.escape(id)}"]`);
+      if (!button || button.hidden || button.disabled) throw new Error('对应菜单当前不可用。');
+      const toggle = $('.ai-nav-toggle[aria-expanded="false"]', button.closest('[data-ai-edition]'));
+      toggle?.click();
+      if (pageId() !== id) button.click();
+      if (pageId() !== id) throw new Error('请先处理当前页面的未完成操作。');
+    }
+    function restoreTabs(tabs) {
+      for (const [attribute, value] of tabs) {
+        if (!tabAttributes.includes(attribute)) continue;
+        const tab = $(`.view.active [${attribute}="${CSS.escape(value)}"]`);
+        if (!tab || !tab.getClientRects().length) throw new Error('对应页签当前不可用。');
+        if (tab.getAttribute('aria-selected') !== 'true') tab.click();
+      }
+    }
+    function restoreDialog([id, record, tab]) {
+      const materialEntry = activeView === 'demandAdvertising' ? 'data-vd-ad-material-view' : 'data-vd-material-detail';
+      const attribute = {vgDrawer:'data-grid-detail', vdMaterialDrawer:materialEntry}[id];
+      const opening = attribute && $(`.view.active [${attribute}="${CSS.escape(record)}"]`);
+      if (!opening?.getClientRects().length) throw new Error('请打开对应记录或弹窗，查看标注位置。');
+      opening.click();
+      if (tab) $(`#vgDrawer [data-drawer-tab="${CSS.escape(tab)}"]`)?.click();
+    }
+
+    const menus = [];
+    $$('.nav-group[data-ai-edition]').forEach(group => {
+      const {aiEdition} = group.dataset;
+      const buttons = $$('.sub-nav[data-view]', group).filter(button => !button.hidden);
+      if (!buttons.length) return;
+      const menuId = `menu:${aiEdition}`;
+      menus.push({id:menuId, label:$('.ai-nav-toggle span:nth-child(2)', group).textContent.trim()});
+      buttons.forEach(button => {
+        const view = button.dataset.view;
+        const id = `${aiEdition}:${view}`;
+        const selector = `.view[data-page="${Object.hasOwn(demandRecordTabs, view) ? 'demandRecords' : view}"]`;
+        button.dataset.route = id;
+        menus.push({id, label:button.textContent.trim(), parentId:menuId, context:id, selector});
+      });
+    });
+    window.htmlAnnotationContext = context;
+    window.htmlAnnotationNavigate = (id, note) => {
+      if (note?.selector && note.context === context() && id === pageId()) {
+        openPage(id);
+        return;
+      }
+      const savedState = note?.context?.startsWith('[') ? JSON.parse(note.context) : null;
+      const dialog = visibleDialog();
+      if (dialog) {
+        const close = closeButtons[dialog.id];
+        if (close) $(close, dialog)?.click();
+        if (dialog.open) throw new Error('请先关闭当前弹窗。');
+      }
+      openPage(id);
+      if (savedState?.[0] === id) {
+        restoreTabs(savedState[1]);
+        if (savedState[2]) restoreDialog(savedState[2]);
+      }
+    };
+
+    // Keep the annotation toolbar usable inside native modal dialogs without changing their behavior.
+    function attachToVisibleDialog() {
+      const editor = $('#hae-root');
+      if (!editor) return;
+      const parent = $$('dialog:modal').at(-1) || document.body;
+      if (editor.parentElement !== parent) parent.append(editor);
+    }
+    new MutationObserver(attachToVisibleDialog).observe(document.body, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['open']
+    });
+    return menus;
+  }
+
+  if (useAnnotationPreview) {
+    const menus = setupAnnotationEditor();
+    if (!annotationExport) {
+      window.startPrototypeAnnotationPreview(menus).catch(error => {
+        console.error(error);
+        toast('标注工具加载失败，请刷新页面重试', 'warning');
+      });
+    }
+  }
 })();
 
 })();

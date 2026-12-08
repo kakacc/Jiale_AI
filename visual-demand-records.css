@@ -54,6 +54,10 @@
 .vd-ad-platform-choice input:checked+span{background:#fff;color:#1d4ed8;font-weight:600;box-shadow:0 1px 4px #253d641f}
 .vd-ad-platform-choice input:focus-visible+span{outline:2px solid #2563eb;outline-offset:1px}
 .vd-ad-platform-hint,.vd-ad-count{color:#64748b;font-size:12px;line-height:1.55}
+.vd-page-tabs{overflow-x:auto}
+.vd-page-tabs button{flex:none;white-space:nowrap;cursor:pointer}
+.vd-page-tabs button:focus-visible{outline:2px solid #2563eb;outline-offset:-4px;border-radius:4px}
+.vd-ad-tab-hint{margin:0;padding:12px 20px 0}
 .vd-ad-record-toolbar.vd-record-toolbar{margin:0;padding:2px 20px 14px}
 @media(max-width:600px){.vd-ad-platform-hint{flex-basis:100%}.vd-ad-platform-choice span{min-width:0;padding-inline:9px}}
 .vd-ad-multi-field{display:flex;flex-direction:column;gap:7px;min-width:0;color:#606266;font-size:12px}

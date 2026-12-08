@@ -4,18 +4,23 @@
   'use strict';
   const M=typeof module!=='undefined'&&module.exports?require('./visual-demand-records-model.js'):global.VisualDemandRecordsModel;
   const fields=[
-    ['title','需求名称','text'],['spu','需求SPU','text'],['businessChannel','业务渠道','select'],['productLevel','产品级别','select'],['demandSource','需求来源','select'],
+    ['title','需求名称','text'],['spu','需求SPU','text'],['demandDirection','需求方向','select'],['businessChannel','业务渠道','select'],['productLevel','产品级别','select'],['demandSource','需求来源','select'],
     ['requestDate','下需时间','date'],['ddl','DDL','date'],['channelCategory','渠道归类','select'],['materialType','素材格式','select'],
     ['expression','表达方式','select'],['mainSellingPoint','主卖点','select'],['scene','场景','select'],['secondarySellingPoint','辅助卖点','select'],['bodyType','模特体型','select'],['materialCategory','素材类型','select'],
-    ['requirements','制作要求','long'],['reference','制作参考','reference'],['fbInfo','FB信息','long'],['edmInfo','EDM信息','long'],['requester','需求对接人','person'],['priority','优先级','select'],['owner','制作人','person']
+    ['requirements','制作要求','long'],['reference','制作参考','reference'],['fbInfo','FB信息','long'],['edmInfo','EDM信息','long'],['requester','需求对接人','person'],['priority','优先级','select'],['owner','制作人','person'],
+    ['influencerAccount','红人账号','text'],['influencerHomepage','红人主页链接','url'],['influencerNotes','备注','long'],
+    ['version','版本','text']
   ].map(([key,label,type])=>({key,label,type}));
   const adFields=M.adTeamDemandFormSections.flatMap(x=>x.fields);
   const compactFields=['title','spu','channelCategory','materialType','expression','mainSellingPoint','scene','materialCategory','owner'];
-  const compactDemandColumns=['submissionState','id','title','status','demandType',...compactFields.filter(key=>key!=='title'),
-    'completionDate','version','createdAt','creator','productionDays'];
+  const influencerFields=['influencerAccount','influencerHomepage','influencerNotes'];
+  const compactFieldKeys=(type,currentVersion=false)=>currentVersion&&type===M.influencerDemandType
+    ?[...compactFields,...influencerFields]:compactFields;
   const commonFields=['title','spu','channelCategory','materialType','requestDate','ddl','requester','priority','owner'];
   const keyFields=fields.filter(f=>!['long','reference'].includes(f.type)&&!['secondarySellingPoint','bodyType'].includes(f.key)).map(f=>f.key);
   const isDraft=d=>d?.submissionState==='draft';
+  const canSubmitDemand=(d,directCompletion=false)=>Boolean(d&&!d.deletedAt&&(isDraft(d)
+    ||(M.supportsSupplement(d.demandType,directCompletion)&&d.status===M.supplementStatus)));
   const identity=actor=>typeof actor==='object'&&actor?{id:String(actor.id||''),name:String(actor.name||'')}:{id:'',name:String(actor||'')};
   function draftIdentity(d){
     const creation=(d.logs||[]).slice().reverse().find(log=>['创建草稿','复制需求'].includes(log.action))||(d.logs||[]).at(-1);
@@ -24,22 +29,27 @@
   function canViewDemand(d,actor){if(!d||d.deletedAt)return false;if(!isDraft(d))return true;const owner=draftIdentity(d),user=identity(actor);return owner.id?Boolean(user.id&&owner.id===user.id):Boolean(owner.name&&owner.name===user.name);}
   function assertDraftAccess(d,actor){if(isDraft(d)&&!canViewDemand(d,actor))throw new Error('草稿仅创建人可见和操作。');}
   function normalizeDraftOwnership(store,users=[]){let changed=false;for(const d of store.demands){if(!isDraft(d))continue;const owner=draftIdentity(d);if(!owner.id&&owner.name){const matches=users.filter(u=>u.name===owner.name);if(matches.length===1)owner.id=String(matches[0].id||'');}if(!owner.id&&!owner.name)continue;for(const [key,value] of Object.entries({draftOwnerId:owner.id,draftOwnerName:owner.name})){if(d[key]!==value){d[key]=value;changed=true;}}}return changed;}
-  function batchEligibility(records,store){
+  function batchEligibility(records,store,directCompletion=false){
     const sameType=records.length>0&&new Set(records.map(d=>d.demandType)).size===1&&M.currentDemandTypes.some(t=>t.value===records[0].demandType),allDraft=records.length>0&&records.every(isDraft);
-    const allStored=records.length>0&&records.every(d=>!d.deletedAt&&(!store||store.demands.some(saved=>saved.id===d.id&&!saved.deletedAt)));
+    const stored=d=>!d.deletedAt&&(!store||store.demands.some(saved=>saved.id===d.id&&!saved.deletedAt));
+    const allStored=records.length>0&&records.every(stored);
+    const eligibleToSubmit=records.length>0&&records.every(d=>canSubmitDemand(d,directCompletion));
+    const hasSubmitRecords=records.every(d=>stored(d)||(isDraft(d)&&M.supportsSupplement(d.demandType,directCompletion)));
     const productionType=sameType&&['visual-team','ad-team'].includes(records[0]?.demandType);
+    const hasExecution=sameType&&!M.completesOnSubmit(records[0]?.demandType,directCompletion);
     return {sameType,allDraft,
       canEdit:allStored&&sameType&&records.every(d=>isDraft(d)||M.canModifyDemand(d)),
       canCopy:allStored&&records.every(d=>M.currentDemandTypes.some(type=>type.value===d.demandType)),
-      canSubmit:allStored&&allDraft,
+      canSubmit:hasSubmitRecords&&eligibleToSubmit,
       canDelete:allStored&&records.every(d=>!deleteRecordIssue(store,d)),
-      canAssign:allStored&&productionType&&records.every(d=>!isDraft(d)&&d.status==='待分配'),
-      canExecute:allStored&&sameType&&records.every(d=>
+      canAssign:allStored&&hasExecution&&productionType&&records.every(d=>!isDraft(d)&&d.status==='待分配'),
+      canExecute:allStored&&hasExecution&&records.every(d=>
         M.canExecuteDemand(d)||Boolean(store&&M.canReexecuteDemand(store,d))
       ),
-      editReason:sameType?'':'仅支持批量修改相同需求类型的数据',submitReason:allDraft?'':'仅支持批量提交行状态为草稿的数据，请先取消勾选已提交的数据'};
+      editReason:sameType?'':'仅支持批量修改相同需求类型的数据',submitReason:eligibleToSubmit?'':directCompletion
+        ?'仅支持批量提交草稿和红人素材制作的待补充需求。':'仅支持批量提交行状态为草稿的数据，请先取消勾选已提交的数据'};
   }
-  function batchFields(records,byType=false){if(!batchEligibility(records).sameType)throw new Error('仅支持批量修改相同需求类型的数据');return fields.filter(f=>allowed(records[0],f.key,byType)).map(f=>({...f,required:records.some(d=>M.isDemandFieldRequired(d,f.key))}));}
+  function batchFields(records,byType=false,directCompletion=false){if(!batchEligibility(records).sameType)throw new Error('仅支持批量修改相同需求类型的数据');return fields.filter(f=>f.key!=='version'&&allowed(records[0],f.key,byType,directCompletion)).map(f=>({...f,required:records.some(d=>M.isDemandFieldRequired(d,f.key,directCompletion))}));}
   function sortDemands(records,sort='request-desc',draftFirst=true){
     const [field,direction]=sort.split('-');
     const timestamp=value=>{
@@ -58,11 +68,14 @@
     return records.slice().sort((a,b)=>(draftFirst?Number(isDraft(b))-Number(isDraft(a)):0)||compare(a,b)||a.id.localeCompare(b.id));
   }
   const version=d=>JSON.stringify(d||null);
-  const allowed=(d,key,byType=false)=>{
+  const allowed=(d,key,byType=false,currentVersion=false)=>{
+    if(key==='demandDirection')return currentVersion&&d.demandType==='visual-team';
+    if(key==='version')return M.completesOnSubmit(d.demandType,currentVersion);
+    if(influencerFields.includes(key))return currentVersion&&d.demandType===M.influencerDemandType;
     if(byType&&M.isCompactDemandType(d.demandType))return compactFields.includes(key);
     return fields.some(f=>f.key===key)&&(d.demandType!=='ad-team'||adFields.includes(key));
   };
-  const fieldKeysForType=type=>(type==='ad-team'?adFields:fields.map(f=>f.key)).slice();
+  const fieldKeysForType=(type,currentVersion=false)=>type==='ad-team'?adFields.slice():fields.filter(f=>allowed({demandType:type},f.key,false,currentVersion)).map(f=>f.key);
   function referenceValue(d){return {text:String(d?.reference||''),items:M.clone(d?.referenceItems||[])};}
   function normalizeReference(value){
     if(!value||typeof value!=='object'||!Array.isArray(value.items))throw new Error('制作参考格式无效。');
@@ -91,10 +104,12 @@
     if(rows.length>1000)throw new Error('一次最多粘贴1000行，请拆分操作。');return rows;
   }
   function normalize(field,value,config,d){
-    let v=String(value??'').trim();const f=fields.find(f=>f.key===field);if(!f||!allowed(d,field,config.byType))throw new Error('该字段只读或不适用于此需求类型。');
+    let v=String(value??'').trim();const f=fields.find(f=>f.key===field);if(!f||!allowed(d,field,config.byType,config.directCompletion))throw new Error('该字段只读或不适用于此需求类型。');
+    if(field==='version')return M.validateDemandVersion(v);
     if(f.type==='reference'&&value&&typeof value==='object')return normalizeReference(value);
-    const max=field==='title'?120:['long','reference'].includes(f.type)?1500:200;if(v.length>max)throw new Error(f.label+'最多'+max+'个字符。');
+    const max=field==='title'?120:f.type==='url'?2048:['long','reference'].includes(f.type)?1500:200;if(v.length>max)throw new Error(f.label+'最多'+max+'个字符。');
     if(!v)return '';
+    if(f.type==='url'){if(!M.safeUrl(v))throw new Error('请输入完整的 HTTP 或 HTTPS 红人主页链接。');return v;}
     if(f.type==='date'){const date=M.dateValue(v);if(!date)throw new Error(f.label+'格式无效，请使用YYYY-MM-DD。');return date;}
     if(f.type==='person'){if(field==='owner'&&M.usesDemandPostNumber(d,config.byType))M.validateProducer(d,v,config.users||[],false,config.byType);else if(!(config.users||[]).includes(v))throw new Error(f.label+'不存在，请选择平台人员。');}
     if(f.type==='select'){
@@ -108,7 +123,7 @@
   function requiredIssues(d,config){
     const issues=[];
     if(!M.currentDemandTypes.some(t=>t.value===d.demandType))issues.push('请选择需求类型');
-    fields.filter(f=>allowed(d,f.key,config.byType)&&M.isDemandFieldRequired(d,f.key)).forEach(f=>{
+    fields.filter(f=>allowed(d,f.key,config.byType,config.directCompletion)&&M.isDemandFieldRequired(d,f.key,config.directCompletion)).forEach(f=>{
       if(!String(d[f.key]||'').trim())issues.push((f.key==='owner'&&d.demandType===M.influencerDemandType?'帖子编号':f.label)+'不能为空');
       else if(f.key!=='owner')try{normalize(f.key,d[f.key],config,d);}catch(e){issues.push(e.message);}
     });
@@ -116,9 +131,17 @@
     if(allowed(d,'requestDate',config.byType)&&d.requestDate&&d.ddl&&d.requestDate>d.ddl)issues.push('DDL不能早于下需时间');
     return issues;
   }
-  function emptyDraft(type='visual-team',actor='管理员'){
+  function emptyDraft(type='visual-team',actor='管理员',config={}){
     if(!M.currentDemandTypes.some(t=>t.value===type))throw new Error('请选择需求类型。');
-    const user=identity(actor);return {id:M.uid('VD'),demandType:type,submissionState:'draft',status:'',createdById:user.id,createdBy:user.name,draftOwnerId:user.id,draftOwnerName:user.name,source:{system:'PLATFORM'},logs:[],createdAt:M.now(),updatedAt:M.now(),revision:0};
+    const user=identity(actor),draft={id:M.uid('VD'),demandType:type,submissionState:'draft',status:'',createdById:user.id,createdBy:user.name,draftOwnerId:user.id,draftOwnerName:user.name,source:{system:'PLATFORM'},logs:[],createdAt:M.now(),updatedAt:M.now(),revision:0};
+    if(M.completesOnSubmit(type,config.directCompletion))draft.version=M.defaultDemandVersion;
+    if(config.directCompletion&&type===M.influencerDemandType){
+      for(const key of ['channelCategory','expression','materialType']){
+        const first=config.options(key,draft).find(option=>option.value);
+        if(first)draft[key]=first.value;
+      }
+    }
+    return draft;
   }
   function assertVersion(d,expected){if(expected!==undefined&&version(d)!==expected)throw new Error('数据冲突：该记录已在其他页面修改，请读取最新记录后重试。');}
   function changedValues(d,patch,config){
@@ -137,9 +160,10 @@
       if(normalized===String(d[key]??''))continue;
       next[key]=normalized;changes.push({field:key,label:key==='owner'&&d.demandType===M.influencerDemandType?'帖子编号':fields.find(f=>f.key===key).label,before:d[key]??'',after:normalized});
     }
-    if(!isDraft(d)){M.assertDemandMutable(d);if(!isDraft(next)){
+    if(!isDraft(d))M.assertDemandMutable(d);
+    if(!canSubmitDemand(d,config.directCompletion)){
       const prior=requiredIssues(d,config),errors=requiredIssues(next,config).filter(e=>!prior.includes(e));if(errors.length)throw new Error(errors.join('；'));
-    }}
+    }
     if(allowed(next,'requestDate',config.byType)&&next.requestDate&&next.ddl&&next.requestDate>next.ddl)throw new Error('DDL不能早于下需时间。');
     if(next.completionDate&&Object.hasOwn(patch,'requestDate')){
       if(M.dateValue(next.requestDate)>M.dateValue(next.completionDate))throw new Error('下需时间不能晚于已记录的完成日期。');
@@ -157,9 +181,9 @@
     const d=old||record;if(!d||d.deletedAt)throw new Error('记录不存在或已删除。');
     assertDraftAccess(d,actor);if(old)assertVersion(old,expected);
     if(!isDraft(d))M.assertDemandMutable(d);
-    if(batchEdit){const field=fields.find(f=>Object.hasOwn(patch,f.key)&&M.isDemandFieldRequired(d,f.key)&&!String(patch[f.key]??'').trim());if(field)throw new Error(field.label+'为必填项，不可清空。');}
+    if(batchEdit){const field=fields.find(f=>Object.hasOwn(patch,f.key)&&M.isDemandFieldRequired(d,f.key,config.directCompletion)&&!String(patch[f.key]??'').trim());if(field)throw new Error((field.key==='owner'&&d.demandType===M.influencerDemandType?'帖子编号':field.label)+'为必填项，不可清空。');}
     const {next,changes}=changedValues(d,patch,config);
-    if(!isDraft(d)&&changes.some(c=>keyFields.includes(c.field))&&!confirmed)throw new Error('已提交需求的关键字段变更需要确认。');
+    if(!canSubmitDemand(d,config.directCompletion)&&changes.some(c=>keyFields.includes(c.field))&&!confirmed)throw new Error('已提交需求的关键字段变更需要确认。');
     if(!changes.length){if(isNew)throw new Error('空白行不创建业务记录，请先填写内容。');return {record:d,unchanged:true};}
     next.revision=(old?.revision||0)+1;next.logs=M.clone(d.logs||[]);
     M.appendLog(next,old?'表格编辑':'创建草稿',changes.map(c=>{const display=v=>v&&typeof v==='object'?referenceSummary({reference:v.text,referenceItems:v.items}):v;return c.label+'：'+(display(c.before)||'空')+' → '+(display(c.after)||'空');}).join('；'),identity(actor).name);
@@ -167,12 +191,28 @@
     if(old)store.demands.splice(store.demands.indexOf(old),1,next);else store.demands.unshift(next);
     return {record:next,changes};
   }
-  function submit(store,{id,expected},actor,config){
-    const d=store.demands.find(d=>d.id===id&&!d.deletedAt);if(!d)throw new Error('需求不存在或已删除。');assertVersion(d,expected);assertDraftAccess(d,actor);
-    if(!isDraft(d))throw new Error('该需求已经提交，不能重复提交。');
-    const errors=requiredIssues(d,config);if(errors.length)throw new Error(errors.join('；'));
-    Object.assign(d,{submissionState:'submitted',submittedAt:M.now(),submittedBy:identity(actor).name,status:M.initialProgressStatus(d.owner),revision:(d.revision||0)+1});
-    M.appendLog(d,'提交需求','草稿 → '+d.status,identity(actor).name);return d;
+  function submit(store,{id,expected,isNew=false,record},actor,config){
+    const existing=store.demands.find(d=>d.id===id);
+    if(isNew&&existing)throw new Error('该草稿已经保存，请刷新记录后重试。');
+    const canCreate=isNew&&record?.id===id&&isDraft(record)&&M.supportsSupplement(record.demandType,config.directCompletion);
+    const d=existing||(canCreate?M.clone(record):null);
+    if(!d||d.deletedAt)throw new Error('需求不存在或已删除。');
+    assertVersion(d,expected);assertDraftAccess(d,actor);
+    if(!canSubmitDemand(d,config.directCompletion))throw new Error('该需求已经提交，不能重复提交。');
+    const compact=M.completesOnSubmit(d.demandType,config.directCompletion);
+    const values=compact&&!String(d.version??'').trim()?{...d,version:M.defaultDemandVersion}:d;
+    const errors=requiredIssues(values,config);
+    if(errors.length&&!M.supportsSupplement(d.demandType,config.directCompletion))throw new Error(errors.join('；'));
+    const previous=M.demandProgressStatus(d),at=M.now(),user=identity(actor).name;
+    const status=M.submittedDemandStatus(d,config.directCompletion,errors.length>0);
+    if(isDraft(d)||!d.submittedAt)Object.assign(d,{submittedAt:at,submittedBy:user});
+    Object.assign(d,{submissionState:'submitted',status,revision:(d.revision||0)+1});
+    if(compact)d.version=values.version;
+    if(status==='已完成'&&compact)d.completedAt=d.completionDate=M.dateValue(at);
+    if(status===M.supplementStatus){delete d.completedAt;delete d.completionDate;delete d.productionDays;}
+    M.appendLog(d,'提交需求',previous+' → '+status,user);
+    if(!existing)store.demands.unshift(d);
+    return d;
   }
   function deleteRecordIssue(store,d){
     const materials=store?.materials||[],namings=store?.namings||[];
@@ -186,15 +226,16 @@
     const issue=deleteRecordIssue(store,d);if(issue)throw new Error(issue);
     Object.assign(d,{deletedAt:M.now(),deletedBy:identity(actor).name,revision:(d.revision||0)+1});M.appendLog(d,'删除需求','在线表格确认删除，保留历史记录',identity(actor).name);return d;
   }
-  function copyRecord(d,actor='管理员',byType=false){
+  function copyRecord(d,actor='管理员',byType=false,directCompletion=false){
     assertDraftAccess(d,actor);const next=emptyDraft(d.demandType,actor);
-    const businessKeys=[...fields.map(f=>f.key),'referenceItems','completionDate','version','executionOwner','executionUrl','executionUrlMode','executionMaterialName','executionMethod','remark'];
+    const businessKeys=[...fields.map(f=>f.key),'referenceItems','completionDate','executionOwner','executionUrl','executionUrlMode','executionMaterialName','executionMethod','remark'];
     for(const key of businessKeys)if(Object.hasOwn(d,key))next[key]=M.clone(d[key]);
+    if(M.completesOnSubmit(d.demandType,directCompletion)&&!String(next.version??'').trim())next.version=M.defaultDemandVersion;
     next.requester=identity(actor).name;
     const days=M.productionDays(next.requestDate,next.completionDate,byType);next.productionDays=days!==null&&days>=0?days:null;
     return next;
   }
-  const api={compactFields,compactDemandColumns,identity,draftIdentity,canViewDemand,assertDraftAccess,normalizeDraftOwnership,batchEligibility,batchFields,sortDemands,fieldKeysForType,referenceValue,normalizeReference,referenceSummary,fields,commonFields,keyFields,isDraft,version,allowed,parseClipboard,normalize,requiredIssues,emptyDraft,assertVersion,changedValues,savePatch,submit,deleteRecord,copyRecord};
+  const api={compactFieldKeys,identity,draftIdentity,canViewDemand,assertDraftAccess,normalizeDraftOwnership,batchEligibility,batchFields,sortDemands,fieldKeysForType,referenceValue,normalizeReference,referenceSummary,fields,commonFields,keyFields,isDraft,canSubmitDemand,version,allowed,parseClipboard,normalize,requiredIssues,emptyDraft,assertVersion,changedValues,savePatch,submit,deleteRecord,copyRecord};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else global.VisualDemandGridModel=api;
 })(typeof window!=='undefined'?window:globalThis);
 

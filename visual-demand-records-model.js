@@ -11,6 +11,13 @@
   const progressLabel = status => status==='项目暂停'?'暂停':status;
   const legacyStatuses = ['待处理','进行中','已交付','已关闭','已取消'];
   const statuses = visualProgressStatuses;
+  const draftProgressStatuses = ['草稿',...statuses];
+  const supplementStatus = '待补充';
+  const defaultDemandVersion = 'V1';
+  const demandVersionMaxLength = 200;
+  const supportsSupplement = (type,enabled=false) => enabled&&type===influencerDemandType;
+  const completesOnSubmit = (type, enabled=false) => enabled&&isCompactDemandType(type);
+  const demandProgressStatus = demand => demand.submissionState==='draft'?'草稿':demand.status;
   const transitions = Object.fromEntries(statuses.map(status=>[status,['已完成','项目暂停'].includes(status)?[status]:statuses]));
   const now = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date());
   const uid = prefix => prefix + '-' + now().slice(0,10).replaceAll('-','') + '-' + (global.crypto?.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now()).replaceAll('-','').slice(0,12).toUpperCase();
@@ -94,7 +101,7 @@
   const demandDimensionFilters = ['businessChannel','productLevel','demandSource','channelCategory','materialType','expression','mainSellingPoint','scene','materialCategory'];
   const demandMultiFilters = ['status','priority','owner','requester','version','creator',...demandDimensionFilters];
   const demandFilterDefaults = Object.fromEntries([
-    'demandId','title','spu','demandType','submissionState','status','priority','owner','postNumber','requester','version','creator',
+    'demandId','title','spu','demandType','submissionState','status','priority','owner','postNumber','influencerAccount','requester','version','creator',
     ...demandDimensionFilters,...demandDateFilters.flatMap(([prefix])=>[prefix+'Start',prefix+'End'])
   ].map(key=>[key,'']));
   function demandCreator(demand) {
@@ -115,7 +122,7 @@
   function normalizeDemandFilters(input={},multiple=false) {
     return normalizeFilterFields(input,demandFilterDefaults,multiple?demandMultiFilters:[]);
   }
-  function validateDemandFilters(input,multiple=false) {
+  function validateDemandFilters(input,multiple=false,includeDraftProgress=false) {
     const filters=normalizeDemandFilters(input,multiple);
     for(const [prefix,label] of demandDateFilters) {
       const start=filters[prefix+'Start'],end=filters[prefix+'End'];
@@ -123,33 +130,37 @@
       if(start&&end&&start>end)throw new Error(label+'开始日期不能晚于结束日期。');
     }
     if(filters.demandType&&!currentDemandTypes.some(t=>t.value===filters.demandType))throw new Error('需求类型筛选无效，请重新选择。');
-    if(filterValues(filters.status).some(value=>!statuses.includes(value)))throw new Error('进度状态筛选无效，请重新选择。');
+    const filterStatuses=includeDraftProgress
+      ?(!filters.demandType||supportsSupplement(filters.demandType,true)?[...draftProgressStatuses,supplementStatus]:draftProgressStatuses)
+      :statuses;
+    if(filterValues(filters.status).some(value=>!filterStatuses.includes(value)))throw new Error('进度状态筛选无效，请重新选择。');
     if(filters.submissionState&&!['draft','submitted'].includes(filters.submissionState))throw new Error('提交状态筛选无效。');
     if(filterValues(filters.priority).some(value=>!['P0','P1','P2'].includes(value)))throw new Error('优先级筛选无效，请重新选择。');
     return filters;
   }
-  function demandMatchesFilters(demand,input,optionCode=(_field,value)=>value,multiple=false) {
+  function demandMatchesFilters(demand,input,optionCode=(_field,value)=>value,multiple=false,includeDraftProgress=false) {
     const f=normalizeDemandFilters(input,multiple);
     if(demand.deletedAt)return false;
     if(f.submissionState&&(demand.submissionState==='draft'?'draft':'submitted')!==f.submissionState)return false;
-    if(filterValues(f.status).length&&demand.submissionState==='draft')return false;
-    return [['demandId','id'],['title','title'],['spu','spu'],['postNumber','owner']].every(([key,field])=>!f[key]||String(demand[field]||'').toLowerCase().includes(f[key].toLowerCase()))&&
-      ['demandType','status','priority','owner','requester','version'].every(key=>matchesFilterValue(demand[key],f[key]))&&
+    if(!includeDraftProgress&&filterValues(f.status).length&&demand.submissionState==='draft')return false;
+    if(!matchesFilterValue(includeDraftProgress?demandProgressStatus(demand):demand.status,f.status))return false;
+    return [['demandId','id'],['title','title'],['spu','spu'],['postNumber','owner'],['influencerAccount','influencerAccount']].every(([key,field])=>!f[key]||String(demand[field]||'').toLowerCase().includes(f[key].toLowerCase()))&&
+      ['demandType','priority','owner','requester','version'].every(key=>matchesFilterValue(demand[key],f[key]))&&
       matchesFilterValue(demandCreator(demand),f.creator)&&
       demandDimensionFilters.every(key=>matchesFilterValue(demand[key],f[key],value=>optionCode(key,value)))&&
       demandDateFilters.every(([prefix,_label,field])=>{const date=dateValue(demand[field]);return (!f[prefix+'Start']||(date&&date>=f[prefix+'Start']))&&(!f[prefix+'End']||(date&&date<=f[prefix+'End']));});
   }
   function filterStorageKey(userId) {if(!userId||typeof userId!=='string')throw new Error('缺少登录人员标识，暂时无法保存筛选。');return 'ai-visual-demand-filters-v1:'+encodeURIComponent(userId);}
-  function encodeFilterPreference(userId,filters,multiple=false,hiddenColumns) {
+  function encodeFilterPreference(userId,filters,multiple=false,hiddenColumns,includeDraftProgress=false) {
     filterStorageKey(userId);
-    const preference={version:1,userId,filters:validateDemandFilters(filters,multiple)};
+    const preference={version:1,userId,filters:validateDemandFilters(filters,multiple,includeDraftProgress)};
     if(multiple&&Array.isArray(hiddenColumns))preference.hiddenColumns=filterValues(hiddenColumns).filter(key=>key!=='submissionState');
     return JSON.stringify(preference);
   }
-  function decodeFilterPreference(userId,value,multiple=false) {
+  function decodeFilterPreference(userId,value,multiple=false,includeDraftProgress=false) {
     filterStorageKey(userId);const preference=JSON.parse(value);
     if(preference?.version!==1||preference.userId!==userId||!preference.filters||typeof preference.filters!=='object'||Array.isArray(preference.filters))throw new Error('已保存的筛选条件无法读取，请重新设置并保存。');
-    return validateDemandFilters(preference.filters,multiple);
+    return validateDemandFilters(preference.filters,multiple,includeDraftProgress);
   }
   const materialFilterDefaults={materialId:'',name:'',sourceDemand:'',demandType:'',spu:'',producer:'',completionStart:'',completionEnd:''};
   const currentMaterialFilterDefaults={
@@ -223,8 +234,12 @@
     if(store.materials.some(m=>m.demandId===demandId&&!m.deletedAt))throw new Error('本期每个需求仅登记一份素材信息，请编辑已有素材。');
   }
   const initialProgressStatus = owner => String(owner||'').trim()?'待制作':'待分配';
+  const submittedDemandStatus = (demand, directCompletion=false, incomplete=false) => {
+    if(incomplete&&supportsSupplement(demand.demandType,directCompletion))return supplementStatus;
+    return completesOnSubmit(demand.demandType,directCompletion)?'已完成':initialProgressStatus(demand.owner);
+  };
   function canonicalProgressStatus(status,owner='') {
-    if(statuses.includes(status))return status;
+    if(statuses.includes(status)||status===supplementStatus)return status;
     if(['已交付','已关闭'].includes(status))return '已完成';
     if(['进行中','任务处理中'].includes(status))return '制作中';
     if(['已取消','暂停'].includes(status))return '项目暂停';
@@ -232,18 +247,27 @@
   }
   const sharedRequiredFields = new Set(['title','spu','channelCategory','materialType','expression','mainSellingPoint','scene','materialCategory']);
   const visualOnlyRequiredFields = new Set(['businessChannel','productLevel','demandSource','requestDate','ddl','requester','priority']);
-  function isDemandFieldRequired(demand, field) {
+  function isDemandFieldRequired(demand, field, currentVersion=false) {
+    if(field==='demandDirection')return currentVersion&&demand.demandType==='visual-team';
+    if(field==='version')return completesOnSubmit(demand.demandType,currentVersion);
     if(field==='owner'){
+      if(completesOnSubmit(demand.demandType,currentVersion))return true;
       if(demand.submissionState==='draft')return demand.demandType===influencerDemandType;
       return canonicalProgressStatus(demand.status,demand.owner)!=='待分配';
     }
     return sharedRequiredFields.has(field)||(!isCompactDemandType(demand.demandType)&&visualOnlyRequiredFields.has(field));
   }
-  function normalizeProgressStore(store) {
+  function normalizeProgressStore(store, directCompletion=false) {
     let changed=false;
     store.demands.forEach(d=>{
-      const status=d.submissionState==='draft'?'':canonicalProgressStatus(d.status||d.progressStatus,d.owner);
-      if(d.status!==status){if(d.status&&d.submissionState!=='draft'&&!d.legacyStatus)d.legacyStatus=d.status;d.status=status;changed=true;}
+      const previous=d.status||d.progressStatus;
+      const status=d.submissionState==='draft'?'':completesOnSubmit(d.demandType,directCompletion)
+        ?submittedDemandStatus(d,directCompletion,previous===supplementStatus)
+        :canonicalProgressStatus(previous===supplementStatus?'':previous,d.owner);
+      if(d.status!==status){if(previous&&d.submissionState!=='draft'&&!d.legacyStatus)d.legacyStatus=previous;d.status=status;changed=true;}
+      if(!d.deletedAt&&completesOnSubmit(d.demandType,directCompletion)&&(d.submissionState==='draft'||status===supplementStatus)&&!String(d.version??'').trim()){
+        d.version=defaultDemandVersion;changed=true;
+      }
       if(Object.prototype.hasOwnProperty.call(d,'progressStatus')){d.legacyProgressStatus=d.progressStatus;delete d.progressStatus;changed=true;}
     });
     if(store.progressStatusSchemaVersion!==2){store.progressStatusSchemaVersion=2;changed=true;}
@@ -301,7 +325,12 @@
   }
   function visualExecutionDefaults(demand,actor,today=now().slice(0,10),byType=false) {
     const saved=Boolean(demand.executionUpdatedAt);
-    return {status:visualProgressStatuses.includes(demand.status)?demand.status:(['已交付','已关闭'].includes(demand.status)?'已完成':'制作中'),owner:usesDemandPostNumber(demand,byType)?demand.owner||'':saved?demand.owner||actor:actor,completionDate:saved?demand.completionDate||today:today,version:saved?demand.version||'V1':'V1'};
+    return {status:visualProgressStatuses.includes(demand.status)?demand.status:(['已交付','已关闭'].includes(demand.status)?'已完成':'制作中'),owner:usesDemandPostNumber(demand,byType)?demand.owner||'':saved?demand.owner||actor:actor,completionDate:saved?demand.completionDate||today:today,version:saved?demand.version||defaultDemandVersion:defaultDemandVersion};
+  }
+  function validateDemandVersion(input) {
+    const version=String(input??'').trim();
+    if(!version||version.length>demandVersionMaxLength)throw new Error('请填写版本，最多'+demandVersionMaxLength+'个字符。');
+    return version;
   }
   function saveDemandExecution(store,demandId,input,actor='管理员',validOwners=[],namingProvider=null,byType=false) {
     const d=store.demands.find(v=>v.id===demandId);if(!d)throw new Error('需求不存在。');
@@ -312,10 +341,10 @@
     if(!currentDemandTypes.some(type=>type.value===d.demandType))throw new Error('请先补充需求类型。');
     const preserveOwner=!Object.hasOwn(input,'owner');
     const owner=preserveOwner?String(d.owner??''):String(input.owner||'').trim();
-    const status=String(input.status||''),version=String(input.version||'').trim(),completionDate=String(input.completionDate||''),url=String(input.url||'').trim();
+    const status=String(input.status||''),completionDate=String(input.completionDate||''),url=String(input.url||'').trim();
     if(!(preserveOwner?executionStatuses:visualProgressStatuses).includes(status))throw new Error('请选择有效的进度状态。');
     if(!preserveOwner)validateProducer(d,owner,validOwners,isDemandFieldRequired({...d,status},'owner'),byType);
-    if(!version||version.length>200)throw new Error('请填写版本，最多200个字符。');
+    const version=validateDemandVersion(input.version);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(completionDate)||dateValue(completionDate)!==completionDate)throw new Error('请选择有效的完成日期。');
     const hidesRequestDate=byType&&isCompactDemandType(d.demandType);
     const days=productionDays(d.requestDate,completionDate,byType);
@@ -793,7 +822,7 @@
     const batch={id:batchId,at,actor,entity:input.entity,baseId:input.baseId,tableId:input.tableId,fileName:input.fileName||'',total:plans.length,imported,skipped:plans.filter(p=>p.outcome==='skip').length,issues:plans.filter(p=>p.outcome==='issue').map(p=>({line:p.line,sourceRecordId:p.source.recordId,reason:p.reason,rawSnapshot:p.source.rawSnapshot})),mapping:clone(input.mapping)};
     store.batches.unshift(batch);return batch;
   }
-  const api={currentDemandTypes,influencerDemandType,isCompactDemandType,usesDemandPostNumber,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
+  const api={defaultDemandVersion,demandVersionMaxLength,validateDemandVersion,currentDemandTypes,draftProgressStatuses,demandProgressStatus,supplementStatus,supportsSupplement,completesOnSubmit,submittedDemandStatus,influencerDemandType,isCompactDemandType,usesDemandPostNumber,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else global.VisualDemandRecordsModel=api;
 })(typeof window!=='undefined'?window:globalThis);
 

@@ -39,6 +39,9 @@
 .vg-savebar{display:flex;align-items:center;gap:12px;border-top:1px solid #f0f2f6;padding:8px 20px;font-size:11px;background:#fafbfd}
 .vg-save-status{color:#477b5a;display:flex;align-items:center;gap:7px}.vg-save-status:before{content:'';width:5px;height:5px;background:currentColor;border-radius:50%;flex-shrink:0}
 .vg-hint{margin-left:auto;color:#9ba2af;white-space:nowrap}
+.vg-inline-recovery{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#c13e3e;font-size:12px}
+.vg-inline-recovery[hidden]{display:none}
+.vg-visibility-note{margin:0;padding:8px 20px 12px;color:#667085;font-size:12px;line-height:1.5}
 .vg-scroll{width:100%;overflow:auto;max-height:520px;min-height:260px;scrollbar-width:thin;position:relative;overscroll-behavior:contain;border-block:1px solid #e5e9f2}
 .vg-table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-content;min-width:100%;font-size:12px;line-height:1.5}
 .vg-table th,.vg-table td{box-sizing:border-box;border-bottom:1px solid #e9edf3;border-right:1px solid #edf0f5;height:46px;min-width:148px;width:148px;max-width:148px;padding:0;background:#fff;vertical-align:middle}
@@ -51,6 +54,12 @@
 .vg-table [data-field=title],.vg-table th[data-grid-col=title]{width:220px;min-width:220px;max-width:220px}
 .vg-table th[data-grid-col=title]{background:#f6f8fc}
 .vg-cell-text{padding:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.vg-homepage-link{text-decoration:underline}
+.vg-drawer-homepage{min-width:0}
+.vg-drawer-homepage [data-drawer-homepage]:empty{display:none}
+.vg-drawer-homepage [data-drawer-homepage]{margin-top:8px;font-size:13px;overflow-wrap:anywhere}
+.vg-drawer-field-label{font-size:13px;color:#727c8e}
+.vg-drawer-account{display:grid;gap:8px;align-content:start;min-width:0}
 .vg-cell[aria-readonly=true]{color:#7f8795;background:#fcfcfe}.vg-cell.vg-id-cell{background:#fff}
 
 .vg-cell.vg-editable{cursor:text}.vg-cell:focus{outline:2px solid #8bb4ff;outline-offset:-2px}
@@ -90,6 +99,14 @@
 
 .vg-table [data-field=submissionState],.vg-table th[data-grid-col=submissionState]{width:96px;min-width:96px;max-width:96px}
 .vg-table [data-field=status],.vg-table th[data-grid-col=status]{width:112px;min-width:112px;max-width:112px}
+.vg-progress-frozen{--vg-progress-width:128px}
+.vg-progress-frozen .vg-scroll{scroll-padding-left:var(--vg-progress-width)}
+.vg-progress-frozen .vg-table :is(th[data-grid-col=status],td[data-field=status]){position:sticky;left:0;width:var(--vg-progress-width);min-width:var(--vg-progress-width);max-width:var(--vg-progress-width);border-right-color:#e0e5ef;box-shadow:5px 0 10px -7px #34405480}
+.vg-progress-frozen .vg-table th[data-grid-col=status]{z-index:13;background:#f6f8fc}
+.vg-progress-frozen .vg-table td[data-field=status]{z-index:11;background:#fff}
+.vg-progress-frozen [data-field=status] .vg-cell-text{display:flex;align-items:center;gap:8px}
+.vg-progress-frozen :is(#vgSelectAll,[data-grid-check]){width:14px;height:14px;margin:0;accent-color:#2563eb;vertical-align:middle;flex:none}
+.vg-progress-frozen #vgSelectAll{margin-right:8px}
 .vg-table [data-field=demandType],.vg-table th[data-grid-col=demandType]{width:124px;min-width:124px;max-width:124px}
 .vg-tag.vg-progress{font-size:11px}.vg-progress.unassigned{background:#eef1f5;color:#59677e}.vg-progress.queued{background:#fff3db;color:#966315}.vg-progress.working{background:#eaf2ff;color:#2863d3}.vg-progress.completed{background:#e8f7ee;color:#258257}.vg-progress.paused{background:#fcecee;color:#b94b61}
 .vg-demand-type.visual-team{background:#f1ecff;color:#7250b8}.vg-demand-type.ad-team{background:#e6f7fa;color:#237b8e}
@@ -124,3 +141,7 @@
 .vg-sort-header span{color:#8994a5}
 .vg-sort-header:hover,.vg-sort-header:focus-visible,.vg-table th[aria-sort=ascending] .vg-sort-header,.vg-table th[aria-sort=descending] .vg-sort-header{color:#2563eb}
 .vg-table th[aria-sort=ascending] .vg-sort-header span,.vg-table th[aria-sort=descending] .vg-sort-header span{color:inherit}
+.vg-weekly-plan{margin:0 0 14px;padding:12px;border:1px solid #dce6f5;border-radius:6px;background:#f6f9ff;color:#354b70;font-size:12px}
+.vg-weekly-plan dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:8px 0 0}
+.vg-weekly-plan dt{color:#5d708e}
+.vg-weekly-plan dd{margin:3px 0 0;overflow-wrap:anywhere}
