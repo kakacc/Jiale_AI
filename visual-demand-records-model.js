@@ -101,7 +101,7 @@
   const demandDimensionFilters = ['businessChannel','productLevel','demandSource','channelCategory','materialType','expression','mainSellingPoint','scene','materialCategory'];
   const demandMultiFilters = ['status','priority','owner','requester','version','creator',...demandDimensionFilters];
   const demandFilterDefaults = Object.fromEntries([
-    'demandId','title','spu','demandType','submissionState','status','priority','owner','postNumber','influencerAccount','requester','version','creator',
+    'demandId','title','spu','demandType','submissionState','status','priority','owner','postNumber','influencerAccount','requester','version','creator','planId',
     ...demandDimensionFilters,...demandDateFilters.flatMap(([prefix])=>[prefix+'Start',prefix+'End'])
   ].map(key=>[key,'']));
   function demandCreator(demand) {
@@ -138,12 +138,14 @@
     if(filterValues(filters.priority).some(value=>!['P0','P1','P2'].includes(value)))throw new Error('优先级筛选无效，请重新选择。');
     return filters;
   }
+  const weeklyPlanSource=demand=>demand.demandType==='visual-team'&&demand.weeklyPlan?.id?demand.weeklyPlan:null;
   function demandMatchesFilters(demand,input,optionCode=(_field,value)=>value,multiple=false,includeDraftProgress=false) {
     const f=normalizeDemandFilters(input,multiple);
     if(demand.deletedAt)return false;
     if(f.submissionState&&(demand.submissionState==='draft'?'draft':'submitted')!==f.submissionState)return false;
     if(!includeDraftProgress&&filterValues(f.status).length&&demand.submissionState==='draft')return false;
     if(!matchesFilterValue(includeDraftProgress?demandProgressStatus(demand):demand.status,f.status))return false;
+    if(f.planId&&!String(weeklyPlanSource(demand)?.id||'').toLowerCase().includes(f.planId.toLowerCase()))return false;
     return [['demandId','id'],['title','title'],['spu','spu'],['postNumber','owner'],['influencerAccount','influencerAccount']].every(([key,field])=>!f[key]||String(demand[field]||'').toLowerCase().includes(f[key].toLowerCase()))&&
       ['demandType','priority','owner','requester','version'].every(key=>matchesFilterValue(demand[key],f[key]))&&
       matchesFilterValue(demandCreator(demand),f.creator)&&
@@ -332,6 +334,46 @@
     if(!version||version.length>demandVersionMaxLength)throw new Error('请填写版本，最多'+demandVersionMaxLength+'个字符。');
     return version;
   }
+  function writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode,naming,at,actor,material,reexecuting=false}) {
+    Object.assign(d,{status,owner,executionOwner:owner,executionUrl:url,executionUrlMode:urlMode==='auto'?'auto':'manual',completionDate,version,productionDays:days,executionUpdatedAt:at,completedAt:status==='已完成'?completionDate:'',executionMethod:d.executionMethod||'人工制作'});
+    if(reexecuting)d.executionMaterialId='';
+    if(naming)d.executionMaterialName=naming.missing?.length?'':naming.name;
+    if(status==='制作中'&&!d.startedAt)d.startedAt=at;
+    if(!material&&!url&&status!=='已完成')return null;
+
+    const metadata={
+      ...Object.fromEntries(materialBusinessFields.filter(key=>Object.hasOwn(d,key)).map(key=>[key,clone(d[key])])),
+      type:({IMG:'图片',VID:'视频',GIF:'GIF'}[d.materialType]||d.materialType||'图片'),
+      url,deliveredBy:owner,deliveredAt:completionDate,version,productionDays:days,updatedAt:at
+    };
+    if(naming){
+      metadata.name=naming.missing?.length?'':naming.name;
+      metadata.namingRuleVersion='visual-schedule-v1';
+      if(material?.name&&material.name!==metadata.name&&!material.legacyName)metadata.legacyName=material.name;
+    }
+    if(material)Object.assign(material,metadata);
+    else{
+      material={id:uid('MAT'),demandId:d.id,name:d.title,originalCode:'',sourceType:'人工制作',source:{system:'PLATFORM'},createdAt:at,createdBy:actor,...metadata};
+      (store.materials??=[]).push(material);
+    }
+    d.executionMaterialId=material.id;
+    return material;
+  }
+  function completeDemandOnSubmission(store,d,{at,actor,version,namingProvider,materialAddress}) {
+    const completionDate=dateValue(at),owner=String(d.owner??'').trim();
+    const materials=(store.materials||[]).filter(item=>item.demandId===d.id&&!item.deletedAt);
+    const material=materials.length>1?materials.find(item=>item.id===d.executionMaterialId):materials[0];
+    if(materials.length>1&&!material)throw new Error('该需求存在多份历史素材，请先核对素材关联。');
+    const manual=Boolean(material&&d.executionUrlMode==='manual');
+    const address=manual?material.url:materialAddress?.(d,completionDate)
+      ??generateMaterialAddress({completionDate,producer:owner,businessChannel:d.businessChannel,channelCategory:d.channelCategory,spu:d.spu});
+    const url=isMaterialAddress(address)?String(address).trim():'';
+    const naming=namingProvider?.(d,{owner,completionDate,version});
+    return writeExecutionDelivery(store,d,{
+      status:'已完成',owner,completionDate,version,days:productionDays(d.requestDate,completionDate,true),
+      url,urlMode:manual?'manual':'auto',naming,at,actor,material
+    });
+  }
   function saveDemandExecution(store,demandId,input,actor='管理员',validOwners=[],namingProvider=null,byType=false) {
     const d=store.demands.find(v=>v.id===demandId);if(!d)throw new Error('需求不存在。');
     const reexecuting=byType&&canReexecuteDemand(store,d);
@@ -360,19 +402,9 @@
     // Validate everything before writing so failed execution cannot partially change demand/material.
     const naming=namingProvider?namingProvider(d,{owner,completionDate,version}):null;
     const at=now(),previous=d.status;
-    Object.assign(d,{status,owner,executionOwner:owner,executionUrl:url,executionUrlMode:input.urlMode==='auto'?'auto':'manual',completionDate,version,productionDays:days,executionUpdatedAt:at,completedAt:status==='已完成'?completionDate:'',executionMethod:d.executionMethod||'人工制作'});
-    if(reexecuting)d.executionMaterialId='';
-    if(naming)d.executionMaterialName=naming.missing?.length?'':naming.name;
-    if(status==='制作中'&&!d.startedAt)d.startedAt=at;
-    if(material||url||status==='已完成') {
-      const metadata={...Object.fromEntries(materialBusinessFields.filter(key=>Object.hasOwn(d,key)).map(key=>[key,clone(d[key])])),type:({IMG:'图片',VID:'视频',GIF:'GIF'}[d.materialType]||d.materialType||'图片'),url,deliveredBy:owner,deliveredAt:completionDate,version,productionDays:days,updatedAt:at};
-      if(naming){metadata.name=naming.missing?.length?'':naming.name;metadata.namingRuleVersion='visual-schedule-v1';if(material?.name&&material.name!==metadata.name&&!material.legacyName)metadata.legacyName=material.name;}
-      if(material)Object.assign(material,metadata);
-      else{material={id:uid('MAT'),demandId,name:d.title,type:({IMG:'图片',VID:'视频',GIF:'GIF'}[d.materialType]||d.materialType||'图片'),originalCode:'',sourceType:'人工制作',source:{system:'PLATFORM'},createdAt:at,createdBy:actor,...metadata};store.materials.push(material);}
-      d.executionMaterialId=material.id;
-    }
+    material=writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode:input.urlMode,naming,at,actor,material,reexecuting});
     appendLog(d,reexecuting?'重新执行需求':'执行需求',progressLabel(previous)+' → '+progressLabel(status)+(d.demandType===influencerDemandType?'；帖子编号：':'；制作人：')+owner+'；完成日期：'+completionDate+'；版本：'+version+'；制作周期：'+(days===null?'未计算':days+'天')+(material?'；素材：'+material.id:''),actor);
-    return {demand:d,material:material||null};
+    return {demand:d,material};
   }
   function saveVisualExecution(store,demandId,input,actor='管理员',validOwners=[]) {
     const demand=store.demands.find(d=>d.id===demandId);
@@ -822,7 +854,7 @@
     const batch={id:batchId,at,actor,entity:input.entity,baseId:input.baseId,tableId:input.tableId,fileName:input.fileName||'',total:plans.length,imported,skipped:plans.filter(p=>p.outcome==='skip').length,issues:plans.filter(p=>p.outcome==='issue').map(p=>({line:p.line,sourceRecordId:p.source.recordId,reason:p.reason,rawSnapshot:p.source.rawSnapshot})),mapping:clone(input.mapping)};
     store.batches.unshift(batch);return batch;
   }
-  const api={defaultDemandVersion,demandVersionMaxLength,validateDemandVersion,currentDemandTypes,draftProgressStatuses,demandProgressStatus,supplementStatus,supportsSupplement,completesOnSubmit,submittedDemandStatus,influencerDemandType,isCompactDemandType,usesDemandPostNumber,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
+  const api={completeDemandOnSubmission,weeklyPlanSource,defaultDemandVersion,demandVersionMaxLength,validateDemandVersion,currentDemandTypes,draftProgressStatuses,demandProgressStatus,supplementStatus,supportsSupplement,completesOnSubmit,submittedDemandStatus,influencerDemandType,isCompactDemandType,usesDemandPostNumber,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else global.VisualDemandRecordsModel=api;
 })(typeof window!=='undefined'?window:globalThis);
 

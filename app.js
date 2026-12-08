@@ -7262,7 +7262,7 @@ window.aiMaterialPrototypeReady = (async () => {
   $('#refreshPage').addEventListener('click', () => { showView(activeView === 'tasks' && activeTaskRecordTab === 'usage' ? 'usage' : activeView); toast('页面数据已刷新'); });
   $('#prototypeInfo').addEventListener('click', () => {
     if (useAnnotationPreview) {
-      openDialog('原型使用说明', '页面标注', '<div class="progress-list"><p>点击右侧工具栏的「＋」，选择页面区域并填写注记。通过标注目录可以切换页面并查看注记。完成后点击工具栏底部的「保存」，将带注记的原型另存为 HTML 文件。</p></div>', '我知道了', closeDialog);
+      openDialog('原型使用说明', '页面标注', '<div class="progress-list"><p>使用右侧标注目录切换页面并查看注记，可在标注设置中调整显示方式。</p></div>', '我知道了', closeDialog);
       return;
     }
     openDialog('原型使用说明','面向产品、业务与研发的协作原型',`<div class="progress-list"><p><b>纯体验：</b>业务、产品和研发无干扰体验完整功能流程。</p><p><b>技术查看：</b>使用独立青绿色原型标识，研发与产品可在操作页面时对照组件说明。</p><p><b>逐步执行：</b>当前节点生成至少一份素材后，才可进入下一节点。</p><p><b>额度治理：</b>人民币额度可追溯到任务、节点与每次生成的执行阶段。</p></div>`,'我知道了',closeDialog);
@@ -7729,7 +7729,7 @@ window.aiMaterialPrototypeReady = (async () => {
   }
   const openDemandRecordTab = splitDemandNavigation
     ? tab => showView(Object.keys(demandRecordTabs).find(view => demandRecordTabs[view] === tab)) : null;
-  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab});
+  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab,openWeeklyPlan:(planId,rowId)=>weeklyMaterialPlan?.openLinkedRow(planId,rowId,()=>showView('weeklyMaterialPlan'))});
   const mainMenuTitle = $('[data-editor-record-key="ai-main-menu-title-v1"]');
   mainMenuTitle.textContent = aiEditionLabel('main');
   if (splitDemandNavigation) mainMenuTitle.dataset.editorRecordKey = 'material-demands-menu-title-v120';

@@ -111,7 +111,8 @@
       const values=select?[...select.options].filter(o=>o.value&&!o.disabled).map(o=>({value:o.value,label:o.textContent.trim()})):configured;
       optionCache.set(key,values);return values.map(o=>({...o}));
     }
-    const config={users:api.users.map(u=>u.name),options:fieldOptions,label,optionCode:api.optionCode,byType:api.demandOnly,directCompletion:unifiedProgress};
+    const config={users:api.users.map(u=>u.name),options:fieldOptions,label,optionCode:api.optionCode,byType:api.demandOnly,directCompletion:unifiedProgress,
+      namingProvider:api.materialNamingState,materialAddress:ctx.executionMaterialAddress};
     const progressTones={'待分配':'unassigned','待制作':'queued','制作中':'working','已完成':'completed','项目暂停':'paused',[M.supplementStatus]:'queued'};
     const compactProgressHelp={title:'进度状态说明',rows:[['草稿','填写全部必填项并提交后，需求直接进入已完成。'],['已完成','需求已提交，基础信息只读。']]};
     const influencerProgressHelp={title:'进度状态说明',rows:[['草稿','仅创建人可见，提交时检查必填项。'],
@@ -502,10 +503,10 @@
           (!completesOnSubmit(d.demandType)&&(d.status==='待分配'||canReexecute(d))?'<button class="button primary" data-drawer-execute>'+(canReexecute(d)?'重新执行':ownerAction(d))+'</button>':'');
       const progressSummary=G.isDraft(d)?(supplement?'草稿 · 提交时检查必填项':completesOnSubmit(d.demandType)?'草稿 · 补齐必填项后提交为已完成':'草稿 · 填写后自动保存，提交后可执行')
         :supplement&&d.status===M.supplementStatus?'待补充 · 补齐必填项后再次提交':(unifiedProgress?'':'已提交 · ')+text(d,'status');
-      const weekly=d.weeklyPlan;
-      const weeklySource=weekly?'<section class="vg-weekly-plan" aria-label="周度素材计划来源"><strong>来源 · 周度素材计划</strong><dl>'+[
-        ['计划 ID',weekly.id],['生成批次',weekly.batch],['计划周',weekly.week],['制作方向',weekly.direction]
-      ].map(([label,value])=>'<div><dt>'+h(label)+'</dt><dd>'+h(value)+'</dd></div>').join('')+'</dl></section>':'';
+      const weekly=unifiedProgress&&M.weeklyPlanSource(d);
+      const weeklySource=weekly
+        ?`<section class="vg-weekly-plan" aria-label="周度素材计划来源"><span>来源：周度素材计划</span><span>计划ID：<button type="button" class="table-link" data-drawer-weekly-plan>${h(weekly.id)}</button></span></section>`
+        :'';
       dialog.innerHTML='<div class="vg-drawer-head"><div><span>'+h(d.id)+'</span><h2>'+h(d.title||(G.isDraft(d)?'新需求草稿':'未命名需求'))+'</h2><p>'+h(progressSummary)+'</p></div><button class="dialog-close" data-drawer-close aria-label="关闭详情">×</button></div><div class="vg-drawer-tabs">'+[['base','基础信息'],['materials','交付素材'],['history','变更记录']].map(([key,title])=>'<button data-drawer-tab="'+key+'" class="'+(tab===key?'active':'')+'">'+title+'</button>').join('')+'</div><div class="vg-drawer-content">'+(tab==='base'?'<div class="vg-drawer-type">需求类型：'+h(text(d,'demandType'))+'（创建后不可修改）</div>'+weeklySource+(supplement?'<p class="vd-alert" data-drawer-required-issues '+(issues.length?'':'hidden')+'>'+h(issueText(issues))+'</p>':issues.length?'<p class="vd-alert">提交前请补充：'+h(issues.join('；'))+'</p>':'')+'<div class="vg-drawer-fields">'+fields.map(f=>drawerFieldMarkup(d,f)).join('')+'</div>':tab==='materials'?ctx.deliveryMarkup(d):'<div class="vg-history">'+(d.logs||[]).map(log=>'<section><p><b>'+h(log.action)+'</b><span>'+h(log.at)+' · '+h(log.actor)+'</span></p><div>'+h(log.detail||'')+'</div></section>').join('')+(!(d.logs||[]).length?'<p>暂无变更记录</p>':'')+'</div>')+'</div><div class="vg-drawer-status" role="status">已保存的内容在刷新后保留</div>'+(footer?'<div class="vg-drawer-footer">'+footer+'</div>':'');
       if(!document.getElementById('vgPeople')){const list=document.createElement('datalist');list.id='vgPeople';list.innerHTML=api.users.map(u=>'<option value="'+h(u.name)+'">'+h(u.department||'')+'</option>').join('');document.body.append(list);}
       if(!dialog.open)dialog.showModal();
@@ -514,6 +515,10 @@
       const closeDrawer=()=>{if(hasUnsaved()){dialog.querySelector('.vg-drawer-status').textContent='存在未保存输入，请先修正，或在输入框按Esc取消本次修改。';return false;}dialog.close();return true;};
       dialog.oncancel=e=>{if(hasUnsaved())e.preventDefault();};
       dialog.onclick=e=>{
+        if(e.target.closest('[data-drawer-weekly-plan]')){
+          if(closeDrawer())api.openWeeklyPlan(weekly.id,weekly.rowId);
+          return;
+        }
         if(e.target.closest('[data-reference-open]')&&!hasUnsaved())openReference(id);
         if(e.target.closest('[data-drawer-close]'))closeDrawer();
         if(e.target.closest('[data-drawer-submit]')){

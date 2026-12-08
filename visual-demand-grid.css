@@ -142,6 +142,5 @@
 .vg-sort-header:hover,.vg-sort-header:focus-visible,.vg-table th[aria-sort=ascending] .vg-sort-header,.vg-table th[aria-sort=descending] .vg-sort-header{color:#2563eb}
 .vg-table th[aria-sort=ascending] .vg-sort-header span,.vg-table th[aria-sort=descending] .vg-sort-header span{color:inherit}
 .vg-weekly-plan{margin:0 0 14px;padding:12px;border:1px solid #dce6f5;border-radius:6px;background:#f6f9ff;color:#354b70;font-size:12px}
-.vg-weekly-plan dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:8px 0 0}
-.vg-weekly-plan dt{color:#5d708e}
-.vg-weekly-plan dd{margin:3px 0 0;overflow-wrap:anywhere}
+.vg-weekly-plan{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
+.vg-weekly-plan [data-drawer-weekly-plan]{overflow-wrap:anywhere;text-decoration:underline}

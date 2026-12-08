@@ -236,6 +236,7 @@
       return bySpu;
     }
     function createWeeklyDemandDrafts(plan,entries) {
+      const test=plan.kind==='test';
       const allowed=plan.authorId===api.currentUser.id||can('weekly-plan:manage');
       const valid=plan.submittedAt&&plan.batch&&(!plan.kind||['spu','test'].includes(plan.kind))&&entries.every(entry=>
         entry.planId===plan.id&&entry.batch===plan.batch&&entry.authorId===plan.authorId
@@ -245,19 +246,28 @@
       const indexed=new Map(next.demands.map(d=>[d.id,d]));
       const failures=[];
       const created=[];
+      const mapOption=(field,value)=>api.optionCode(field,value,'visual-team')||value;
+      const configuredOption=(field,code,displayLabel)=>{
+        const mapped=mapOption(field,code);
+        const available=api.adOptions(field,'visual-team');
+        return available.find(option=>option.value===mapped)?.value
+          ||available.find(option=>option.label===displayLabel)?.value||mapped;
+      };
+      const materialType=configuredOption('materialType','VID','视频');
+      const demandSource=configuredOption('demandSource','MATERIALREQUEST','素材下需');
       for(const entry of entries){
         const existing=indexed.get(entry.id);
         if(existing){
-          if(existing.weeklyPlan?.id!==plan.id||existing.weeklyPlan?.batch!==entry.batch)failures.push(`${entry.spu} ${entry.direction} 第 ${entry.sequence} 条：需求编号冲突。`);
+          const origin=existing.weeklyPlan;
+          if(origin?.id!==plan.id||origin.batch!==entry.batch||(test&&(origin.rowId!==entry.rowId||origin.directionKey!==entry.directionKey)))
+            failures.push(`${entry.spu} ${entry.direction} 第 ${entry.sequence} 条：需求编号冲突。`);
           continue;
         }
         const draft=G.emptyDraft('visual-team',{id:entry.authorId,name:entry.author});
-        const mapOption=(field,value)=>api.optionCode(field,value,'visual-team')||value;
         Object.assign(draft,{
           id:entry.id, title:`${entry.spu} · ${entry.direction} · ${entry.sequence}`,
-          spu:entry.spu, priority:entry.priority, materialType:mapOption('materialType','VID'),
+          spu:entry.spu, priority:entry.priority, materialType,demandSource,
           ...(entry.materialCategory?{materialCategory:mapOption('materialCategory',entry.materialCategory)}:{}),
-          demandSource:mapOption('demandSource','MATERIALREQUEST'),
           ...(entry.demandDirection?{demandDirection:mapOption('demandDirection',entry.demandDirection)}:{}),
           requestDate:entry.requestDate, ddl:entry.ddl, requester:entry.author,
           source:{system:'WEEKLY_PLAN',label:'周度素材计划'},
@@ -265,6 +275,10 @@
         });
         M.appendLog(draft,'由周度计划生成草稿',`计划 ${plan.id} · ${entry.batch} · ${entry.direction}`,actor);
         created.push(draft);indexed.set(draft.id,draft);
+      }
+      if(test&&failures.length){
+        store=next;
+        return {created:0,failures};
       }
       if(created.length){
         next.demands.unshift(...created);
@@ -315,7 +329,8 @@
       }
       return [...common,['businessChannel','业务渠道'],['productLevel','产品级别'],['demandSource','需求来源'],
         ['request','下需日期','range'],['ddl','DDL','range'],...creative,['requester','需求对接人'],
-        ['priority','优先级'],['status','进度状态'],['owner','制作人'],...audits];
+        ['priority','优先级'],['status','进度状态'],['owner','制作人'],...audits,
+        ...(unifiedProgress&&type==='visual-team'?[text('planId','计划ID')]:[])];
     }
     function scopedDemandFilters(input,type=demandTypeTab){
       if(!type)return M.normalizeDemandFilters(input,api.demandOnly);
@@ -1266,7 +1281,7 @@
     root.addEventListener('submit',event=>{if(event.target.id==='vdMaterialFilter'){event.preventDefault();applyMaterialFilters();return;}if(event.target.id==='vdAdvertisingFilter'){event.preventDefault();applyAdFilters();return;}if(event.target.id!=='vdFilterForm')return;event.preventDefault();applyFilters();});
 
     window.addEventListener('storage',event=>{if(event.key!==KEY||!event.newValue)return;try{const incoming=JSON.parse(event.newValue);if(incoming.version===1&&['demands','materials','namings','batches'].every(k=>Array.isArray(incoming[k]))){M.normalizeProgressStore(incoming,unifiedProgress);M.normalizeAdvertisingRelations(incoming);window.VisualDemandGridModel.normalizeDraftOwnership(incoming,api.users);store=incoming;if(grid?.isEditing())grid.onExternal();else render();}}catch{api.toast('其他页面的记录更新无法读取，请保留当前数据','warning');}});
-    grid=window.createVisualDemandGrid({api,M,root,h,storageKey:KEY,getStore:()=>store,replaceStore:value=>{store=value;},render,filtered,demandTypeLabel:typeLabel,getDemandType:()=>demandTypeTab||filters.demandType||'all',setDemandType:type=>{if(api.demandOnly)switchDemandType(type);else filters.demandType=type==='all'?'':type;},formMarkup:businessDemandForm,deliveryMarkup,deliveryMaterials,openDeliveryMaterial,getHiddenColumns:()=>hiddenColumns,setHiddenColumns,execute:executeDemand,batchAssign:batchAssignProducer,batchExecute:batchExecuteDemand});
+    grid=window.createVisualDemandGrid({api,M,root,h,storageKey:KEY,getStore:()=>store,replaceStore:value=>{store=value;},render,filtered,demandTypeLabel:typeLabel,getDemandType:()=>demandTypeTab||filters.demandType||'all',setDemandType:type=>{if(api.demandOnly)switchDemandType(type);else filters.demandType=type==='all'?'':type;},formMarkup:businessDemandForm,deliveryMarkup,deliveryMaterials,openDeliveryMaterial,executionMaterialAddress,getHiddenColumns:()=>hiddenColumns,setHiddenColumns,execute:executeDemand,batchAssign:batchAssignProducer,batchExecute:batchExecuteDemand});
     render();return {render,finishEditing:()=>grid.finishEdit(),weeklyDemandRecords,weeklySpuInventory,createWeeklyDemandDrafts,openWeeklyDemand};
   };
 })();

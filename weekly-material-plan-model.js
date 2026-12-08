@@ -136,32 +136,43 @@
   const planDirections = plan=>plan.kind==='test'
     ?[...new Map(plan.rows.flatMap(row=>testAllocations(row,Boolean(plan.submittedAt))).map(direction=>[direction.key,direction])).values()]
     :directions;
-  const plannedQuantities = (plan,row)=>plan.kind==='test'?calculateTest(row,Boolean(plan.submittedAt)):calculate(row,plan.settings.days,plan.gradeRules);
   function planTargets(plan) {
     return plan.rows.flatMap(row=>{
-      const quantities=plannedQuantities(plan,row);
-      const selected=plan.kind==='test'?testAllocations(row,Boolean(plan.submittedAt)):directions;
-      return selected.map(direction=>({row,direction,quantity:quantities[direction.key]??0}));
+      if(plan.kind!=='test'){
+        const quantities=calculate(row,plan.settings.days,plan.gradeRules);
+        return directions.map(direction=>({row,direction,quantity:quantities[direction.key]??0}));
+      }
+      const quantities=calculateTest(row,true);
+      const selected=testAllocations(row,true);
+      const targets=selected.map(direction=>({row,direction,quantity:quantities[direction.key]}));
+      if(!targets.length||new Set(selected.map(direction=>direction.key)).size!==selected.length
+        ||targets.some(({direction,quantity})=>!direction.materialCategory||!validTestTotal(quantity))
+        ||targets.reduce((sum,{quantity})=>sum+quantity,0)!==row.testTotal){
+        throw new Error(`${row.spu} 的各素材类型数量须为非负整数，且合计须等于总测试数。`);
+      }
+      return targets;
     });
   }
   function entries(plan,row,direction,quantity) {
+    const test=plan.kind==='test';
+    const requestDate=(test||plan.ddl)?plan.submittedAt.slice(0,10):addDays(plan.week,7);
     return Array.from({length:quantity},(_,index)=>({
       id:`VD-WEEK-${plan.batch}-${row.id}-${direction.key}-${index+1}`,
       planId:plan.id,rowId:row.id,batch:plan.batch,spu:row.spu,direction:direction.label,directionKey:direction.key,
       sequence:index+1,planWeek:addDays(plan.week,7),grade:row.grade,
-      requestDate:plan.ddl?plan.submittedAt.slice(0,10):addDays(plan.week,7),ddl:plan.ddl||addDays(plan.week,13),
+      requestDate,ddl:plan.ddl||addDays(plan.week,13),
       priority:gradeRule(plan.gradeRules||grades,row.grade)?.priority||'',authorId:plan.authorId,author:plan.author,stage:row.stage,
       ...(direction.optionCode?{demandDirection:direction.optionCode}:{}),
-      ...(plan.kind==='test'?{testBatch:row.testBatch,materialCategory:direction.materialCategory}:{})
+      ...(test?{testBatch:row.testBatch,materialCategory:direction.materialCategory}:{})
     }));
   }
   function batchEntries(plan) {
     return planTargets(plan).flatMap(({row,direction,quantity})=>entries(plan,row,direction,quantity));
   }
   const legacyTestAllocations = [
-    {key:'promotion',label:'促销素材',percent:40},
-    {key:'product',label:'基础款/产品力',percent:30},
-    {key:'scene',label:'场景类素材',percent:30}
+    {key:'promotion',materialCategory:'Promotion',label:'促销素材',percent:40},
+    {key:'product',materialCategory:'ProductBenefits',label:'基础款/产品力',percent:30},
+    {key:'scene',materialCategory:'Lifestyle',label:'场景类素材',percent:30}
   ];
   const testColumns = [
     ['author','负责人'],['spu','SPU','text'],['testBatch','测试批次','select'],
@@ -283,7 +294,7 @@
       if(!selected.length){flag('materialType','请至少选择一种素材类型。');return;}
       const complete=selected.every(({percent,available})=>validTestPercent(percent)&&(submitted||available!==false));
       const total=complete?selected.reduce((sum,{percent})=>sum+testPercentUnits(percent),0):null;
-      if(!submitted&&total!==null&&total!==10000)flag('testAllocation',`比例合计须为 100%，当前为 ${total/100}%。`);
+      if(total!==null&&total!==10000)flag('testAllocation',`比例合计须为 100%，当前为 ${total/100}%。`);
       for(const {key:choice,label,percent,available} of selected){
         if(!submitted&&available===false)flag('materialType',`${label}已从素材类型配置移除，请重新选择。`,choice);
         else if(!validTestPercent(percent))flag('testAllocation',`请填写${label}的比例。`,choice);

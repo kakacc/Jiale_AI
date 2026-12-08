@@ -205,10 +205,16 @@
     if(errors.length&&!M.supportsSupplement(d.demandType,config.directCompletion))throw new Error(errors.join('；'));
     const previous=M.demandProgressStatus(d),at=M.now(),user=identity(actor).name;
     const status=M.submittedDemandStatus(d,config.directCompletion,errors.length>0);
-    if(isDraft(d)||!d.submittedAt)Object.assign(d,{submittedAt:at,submittedBy:user});
+    const isFirstSubmission=isDraft(d)||!d.submittedAt;
+    if(status==='已完成'&&compact){
+      const material=M.completeDemandOnSubmission(store,d,{
+        at,actor:user,version:M.validateDemandVersion(values.version),namingProvider:config.namingProvider,materialAddress:config.materialAddress
+      });
+      M.appendLog(d,'生成交付素材','素材：'+material.id,user);
+    }
+    if(isFirstSubmission)Object.assign(d,{submittedAt:at,submittedBy:user});
     Object.assign(d,{submissionState:'submitted',status,revision:(d.revision||0)+1});
-    if(compact)d.version=values.version;
-    if(status==='已完成'&&compact)d.completedAt=d.completionDate=M.dateValue(at);
+    if(compact&&status!=='已完成')d.version=values.version;
     if(status===M.supplementStatus){delete d.completedAt;delete d.completionDate;delete d.productionDays;}
     M.appendLog(d,'提交需求',previous+' → '+status,user);
     if(!existing)store.demands.unshift(d);

@@ -74,6 +74,7 @@
     const demandModel = window.VisualDemandRecordsModel;
     const pager = window.VisualDemandGridPagination;
     const pagination = {page:1,size:pager.defaultPageSize};
+    const selectedPlans = new Set();
     const isManager = currentUser.isOrgAdmin||currentUser.permissions?.includes('weekly-plan:manage');
     const now = ()=>demandModel.now();
     const currentWeek = ()=>model.monday(now().slice(0,10));
@@ -82,27 +83,31 @@
     const myId = (week,type=tab)=>`PLAN-${type==='test'?'TEST-':''}${week}-${currentUser.id}`;
     const defaultPlan = (week,type=tab)=>({id:myId(week,type),kind:type,week,group:currentUser.org||'',authorId:currentUser.id,author:currentUser.name,rows:[]});
     let tab = 'spu';
-    const defaultFilter=()=>({owner:[currentUser.id],stage:[],grade:[]});
+    const statuses=['草稿','已提交'];
+    const defaultFilter=()=>({status:[],owner:[currentUser.id],stage:[],grade:[]});
     let filter = defaultFilter();
+    let filtersExpanded = false;
     let hiddenColumns = [];
     let errors = [];
     let errorMessage = '';
     let savedMessage = '';
     let storageProblem = false;
     let data;
-    let linked = [];
+    let linkedByRow = new Map();
+    let highlightedRow = '';
     let gradeRules=model.readGradeRules();
     const rulesFor=plan=>plan.submittedAt?(plan.gradeRules||model.grades):gradeRules;
     const inventoryKeys=['inventoryCopy','inventoryCreative','inventoryTotal'];
     const dateFilters=[['ddl','DDL',[['下周',7],['本周',0],['上周',-7]]],['created','创建时间',[['本周',0],['上周',-7]]]];
     const spuColumns=[
-      ['owner','负责人'],['spu','SPU'],['stage','当前阶段'],['grade','自评等级'],['daily','日均上新需求'],
+      ['status','状态'],['planId','计划ID'],['owner','负责人'],['spu','SPU'],['stage','当前阶段'],['grade','自评等级'],['daily','日均上新需求'],
       ['inventoryCopy','现有复刻视频'],['inventoryCreative','现有新创意'],['inventoryTotal','库存合计'],
       ['days','目标覆盖天数'],['total','总需求'],['copyRatio','复刻比例'],['copy','复刻视频'],
       ['creativeRatio','新创意比例'],['creative','新创意'],['ddl','DDL'],['completedDemands','已完成需求'],['linkedDemands','关联需求数'],
       ['createdAt','创建时间'],['createdBy','创建人'],['actions','操作']
     ];
-    const testColumns=[...model.testColumns,['actions','操作']];
+    const testColumns=[['status','状态'],['planId','计划ID'],...model.testColumns,['actions','操作']];
+    const requiredColumns=['status','spu'];
     const columnOptions=()=>tab==='spu'?spuColumns:testColumns;
     const visibleColumns=()=>columnOptions().filter(([key])=>!hiddenColumns.includes(key));
     const preferenceKey=()=>`ai-weekly-plan-view:v1:${encodeURIComponent(currentUser.id)}:${tab}`;
@@ -219,8 +224,7 @@
     }
     const settings = (subject,source=data)=>subject.settings||source.settings[subject.week]||model.defaultSettings;
     const canEdit = subject=>!storageProblem&&subject?.authorId===currentUser.id&&subject.week===currentWeek()&&!subject.submittedAt;
-    const canDelete = (plan,records)=>!storageProblem&&plan?.authorId===currentUser.id
-      &&(plan.submittedAt||canEdit(plan))&&!records.some(record=>!record.deleted);
+    const canDelete = (plan,records)=>!storageProblem&&plan?.authorId===currentUser.id&&!records.some(record=>!record.deleted);
     const ownDraft = (store=data,type=tab,period=currentWeek())=>store.plans.find(plan=>kind(plan)===type&&plan.authorId===currentUser.id&&plan.week===period&&!plan.submittedAt);
     function writableDraft(store,type=tab,period=currentWeek(),id) {
       let plan=id?store.plans.find(item=>item.id===id):ownDraft(store,type,period);
@@ -232,13 +236,16 @@
       if(!canEdit(plan)||kind(plan)!==type)throw new Error('该计划已提交或无权修改。');
       return plan;
     }
-    const accessiblePlans = ()=>data.plans.filter(plan=>kind(plan)===tab&&(isManager||plan.authorId===currentUser.id));
+    const canViewPlan = plan=>plan.submittedAt||plan.authorId===currentUser.id;
+    const accessiblePlans = ()=>data.plans.filter(plan=>kind(plan)===tab&&canViewPlan(plan));
     function scopedPlans() {
       const plans=accessiblePlans();
       return filter.owner.length?plans.filter(plan=>filter.owner.includes(plan.authorId)):plans;
     }
     const scopedPlan = id=>scopedPlans().find(plan=>plan.id===id);
-    const linkedFor = plan=>linked.filter(record=>record.planId===plan.id);
+    const statusLabel = plan=>plan.submittedAt?'已提交':'草稿';
+    const selectionKey = (planId,rowId)=>JSON.stringify([planId,rowId]);
+    const linkedRow = (plan,row)=>linkedByRow.get(selectionKey(plan.id,row.id))||[];
     const createdAt = (row,plan)=>row.createdAt||plan.createdAt;
     const planAudit = (row,plan)=>({ddl:plan.ddl,createdAt:createdAt(row,plan),createdBy:row.createdBy||plan.createdBy||plan.author});
     function matchesDate(prefix,value) {
@@ -247,7 +254,10 @@
       const date=demandModel.dateValue(value);
       return Boolean(date)&&(!start||date>=start)&&(!end||date<=end);
     }
-    const activeRows = plan=>plan.rows.filter(row=>(!filter.spu||String(row.spu||'').toLowerCase().includes(filter.spu.toLowerCase()))
+    const activeRows = plan=>plan.rows.filter(row=>(!filter.status.length||filter.status.includes(statusLabel(plan)))
+      &&(!filter.planId||plan.id.toLowerCase().includes(filter.planId.toLowerCase()))
+      &&matchesLinkedDemandRange(plan,row)
+      &&(!filter.spu||String(row.spu||'').toLowerCase().includes(filter.spu.toLowerCase()))
       &&matchesDate('ddl',plan.ddl)&&matchesDate('created',createdAt(row,plan))
       &&(kind(plan)==='test'||((!filter.grade.length||filter.grade.includes(row.grade))&&(!filter.stage.length||filter.stage.includes(row.stage)))));
     const selects = (choices,value,placeholder='请选择')=>`<option value="">${h(placeholder)}</option>`+choices.map(option=>`<option value="${h(option)}"${value===option?' selected':''}>${h(option)}</option>`).join('');
@@ -260,13 +270,14 @@
       }
       return counts;
     }
+    function matchesLinkedDemandRange(plan,row) {
+      const {linkedDemandsMin:min,linkedDemandsMax:max}=filter;
+      if(min==null&&max==null)return true;
+      const count=linkedRow(plan,row).length;
+      return (min==null||count>=min)&&(max==null||count<=max);
+    }
     function filteredDemandCounts(rows) {
-      const rowIdsByPlan=new Map();
-      for(const {plan,row} of rows){
-        if(!rowIdsByPlan.has(plan.id))rowIdsByPlan.set(plan.id,new Set());
-        rowIdsByPlan.get(plan.id).add(row.id);
-      }
-      return linkedDemandCounts(linked.filter(record=>rowIdsByPlan.get(record.planId)?.has(record.rowId)));
+      return linkedDemandCounts(rows.flatMap(({plan,row})=>linkedRow(plan,row)));
     }
     const spuKey=row=>String(row.spu||'').trim().toUpperCase();
     function newRow(store,row) {
@@ -344,21 +355,39 @@
       value.classList.toggle('is-empty',!start&&!end);
     }
     function filterBar() {
-      return `<form class="weekly-plan-filters" data-weekly-filters>
-        ${multiFilter('owner','负责人',ownerOptions())}
-        <label>SPU<input name="spu" value="${h(filter.spu||'')}" maxlength="80" placeholder="输入 SPU"></label>
-        ${tab==='spu'?multiFilter('stage','当前阶段',model.stages.map(value=>[value,value]))+multiFilter('grade','自评等级',gradeFilterOptions()):''}
-        ${dateFilters.map(([prefix,label,shortcuts])=>dateRange(prefix,label,shortcuts)).join('')}
-        <div class="weekly-filter-actions"><button type="submit" class="button secondary">筛选</button><button type="button" class="text-button" data-weekly-action="reset">重置</button><button type="submit" class="button secondary" value="save">保存筛选</button></div>
+      const filters={
+        status:()=>multiFilter('status','状态',statuses.map(value=>[value,value])),
+        planId:()=>`<label>计划ID<input name="planId" value="${h(filter.planId||'')}" maxlength="200" placeholder="输入计划ID"></label>`,
+        owner:()=>multiFilter('owner','负责人',ownerOptions()),
+        author:()=>multiFilter('owner','负责人',ownerOptions()),
+        spu:()=>`<label>SPU<input name="spu" value="${h(filter.spu||'')}" maxlength="80" placeholder="输入 SPU"></label>`,
+        stage:()=>multiFilter('stage','当前阶段',model.stages.map(value=>[value,value])),
+        grade:()=>multiFilter('grade','自评等级',gradeFilterOptions()),
+        linkedDemands:()=>`<fieldset class="weekly-count-range"><legend>关联需求数</legend>
+          <div><input name="linkedDemandsMin" type="number" min="0" step="1" value="${h(filter.linkedDemandsMin??'')}" aria-label="关联需求数最小值" placeholder="最小值"><span>至</span>
+          <input name="linkedDemandsMax" type="number" min="0" step="1" value="${h(filter.linkedDemandsMax??'')}" aria-label="关联需求数最大值" placeholder="最大值"></div></fieldset>`,
+        ...Object.fromEntries(dateFilters.map(([key,label,shortcuts])=>[key==='created'?'createdAt':key,()=>dateRange(key,label,shortcuts)]))
+      };
+      return `<form class="weekly-plan-filters${filtersExpanded?'':' is-collapsed'}" data-weekly-filters>
+        ${columnOptions().map(([key])=>filters[key]?.()||'').join('')}
+        <div class="weekly-filter-actions"><button type="submit" class="button secondary">筛选</button><button type="button" class="text-button" data-weekly-action="reset">重置</button><button type="submit" class="button secondary" value="save">保存筛选</button><button type="button" class="text-button" data-weekly-action="toggle-filters" aria-expanded="${filtersExpanded}">${filtersExpanded?'收起 ⌃':'展开 ⌄'}</button></div>
       </form>`;
     }
     function operationCell(row,plan,records) {
       const view=records.length?`<button type="button" class="text-button" data-weekly-links="${h(row.id)}" data-weekly-plan="${h(plan.id)}">查看需求</button>`:'';
-      const operation=canDelete(plan,records)?`<button type="button" class="text-button" data-weekly-delete="${h(row.id)}" data-weekly-plan="${h(plan.id)}">删除</button>`:'';
-      return `<td class="weekly-operations">${view}${operation}</td>`;
+      return `<td class="weekly-operations">${view}</td>`;
+    }
+    function statusCell(plan,row) {
+      const key=selectionKey(plan.id,row.id),label=statusLabel(plan);
+      return `<td class="weekly-status-cell" tabindex="0" data-weekly-copy-value="${label}"><div class="weekly-status-content"><input type="checkbox" data-weekly-check="${h(key)}" aria-label="${h('选择计划 '+(row.spu||row.id))}"${selectedPlans.has(key)?' checked':''}><span class="vg-tag ${plan.submittedAt?'submitted':'draft'}">${label}</span></div></td>`;
+    }
+    function columnHeading(key,label,className='') {
+      if(key==='status')return '<th scope="col" class="weekly-status-cell"><div class="weekly-status-content"><input type="checkbox" data-weekly-check-all aria-label="全选当前页计划">状态</div></th>';
+      return `<th scope="col" class="${className}">${h(label)}${helpIcon(key,label)}</th>`;
     }
     function copyCell(value,classes='') {
-      return `<td class="${classes}" tabindex="0" data-weekly-copy-value="${h(value??'')}">${h(cellText(value))}</td>`;
+      const title=classes==='weekly-plan-id'?` title="${h(value)}"`:'';
+      return `<td class="${classes}" tabindex="0" data-weekly-copy-value="${h(value??'')}"${title}>${h(cellText(value))}</td>`;
     }
     function enabledGradeOptions(value,unavailable='已停用') {
       const options=enabledGrades();
@@ -369,7 +398,7 @@
     function fillCell(plan,row,field,editable) {
       const issue=errors.some(item=>item.rowId===row.id&&item.key===field);
       const value=row[field]??'';
-      const classes=field==='spu'?'weekly-fixed-spu':'';
+      const classes=field==='spu'?'weekly-spu-cell':'';
       if(!editable)return copyCell(field==='grade'?model.gradeLabel(rulesFor(plan),value):value,classes);
       const label=spuColumns.find(([key])=>key===field)[1];
       const control=`aria-label="${label}" data-weekly-plan="${h(plan.id)}" data-weekly-row="${h(row.id)}" data-weekly-field="${field}"${issue?' aria-invalid="true"':''}`;
@@ -390,9 +419,6 @@
       return {...snapshotStock(row),days,total:value.total,copy:value.copy,creative:value.creative,
         copyRatio:percent(value.copyPercent),creativeRatio:percent(value.creativePercent),...linkedDemandCounts(records)};
     }
-    function linkedRow(plan,row) {
-      return linkedFor(plan).filter(record=>record.rowId===row.id&&!record.deleted);
-    }
     function visibleRows(plans) {
       return plans.flatMap(plan=>activeRows(plan).map(row=>({row,plan})))
         .sort((a,b)=>(b.row.createdAt||'').localeCompare(a.row.createdAt||'')||Number(canEdit(b.plan))-Number(canEdit(a.plan)));
@@ -402,7 +428,7 @@
     }
     function spuRowValues(row,plan,records) {
       return {
-        owner:plan.author,...planAudit(row,plan),
+        status:statusLabel(plan),planId:plan.id,owner:plan.author,...planAudit(row,plan),
         ...Object.fromEntries(model.fillFields.map(key=>[key,row[key]])),
         grade:model.gradeLabel(rulesFor(plan),row.grade),
         ...calculationValues(row,plan,records)
@@ -418,21 +444,23 @@
       const rows=pager.pageRows(all,pagination);
       const totals=spuTotals(all);
       const columns=visibleColumns();
-      const classFor={owner:'weekly-owner-cell',spu:'weekly-fixed-spu',actions:'weekly-operations'};
-      const heading=columns.map(([key,label])=>`<th scope="col"${classFor[key]?` class="${classFor[key]}"`:''}>${label}${helpIcon(key,label)}</th>`).join('');
-      return `<div class="weekly-grid-scroll" tabindex="0" aria-label="周度素材填报表，可横向滚动"><table class="weekly-grid-table weekly-spu-table${hiddenColumns.includes('owner')?'':' weekly-has-owner'}" aria-label="周度素材填报表">
+      const classFor={planId:'weekly-plan-id',owner:'weekly-owner-cell',spu:'weekly-spu-cell',actions:'weekly-operations'};
+      const heading=columns.map(([key,label])=>columnHeading(key,label,classFor[key])).join('');
+      return `<div class="weekly-grid-scroll" tabindex="0" aria-label="周度素材填报表，可横向滚动"><table class="weekly-grid-table weekly-spu-table" aria-label="周度素材填报表">
         <thead><tr>${heading}</tr></thead>
         <tbody>${rows.map(({row,plan})=>{
           const editable=canEdit(plan);
           const records=linkedRow(plan,row);
           const values=spuRowValues(row,plan,records);
           const cells=columns.map(([key])=>{
+            if(key==='status')return statusCell(plan,row);
+            if(key==='planId')return copyCell(values.planId,classFor.planId);
             if(key==='owner')return copyCell(values.owner,'weekly-owner-cell');
             if(key==='actions')return operationCell(row,plan,records);
             if(model.fillFields.includes(key))return fillCell(plan,row,key,editable);
             return copyCell(values[key],calculatedKeys.includes(key)?'weekly-calculated':'');
           }).join('');
-          return `<tr data-weekly-line="${h(row.id)}">${cells}</tr>`;
+          return `<tr data-weekly-line="${h(row.id)}" data-weekly-entry="${h(selectionKey(plan.id,row.id))}"${highlightedRow===selectionKey(plan.id,row.id)?' data-weekly-target':''}>${cells}</tr>`;
         }).join('')||`<tr><td colspan="${columns.length}" class="weekly-empty">${plans.some(plan=>plan.rows.length)?'暂无符合筛选条件的计划。':'暂无计划。'}</td></tr>`}</tbody>
         ${totalsFooter(columns,totals)}
       </table></div>${pageMarkup(all.length)}`;
@@ -471,7 +499,7 @@
         const classes=`weekly-value-lines weekly-calculated${editable?' weekly-test-draft-quantity':''}`;
         return copyCell(value,classes);
       }
-      const classes=key==='spu'?'weekly-fixed-spu':allocation?'weekly-value-lines weekly-test-readonly-allocation':'';
+      const classes=key==='spu'?'weekly-spu-cell':allocation?'weekly-value-lines weekly-test-readonly-allocation':'';
       if(type&&editable){
         const invalid=errors.some(issue=>issue.rowId===row.id&&issue.key===key);
         const attrs=`data-weekly-plan="${h(plan.id)}" data-weekly-row="${h(row.id)}" data-weekly-field="${key}"${invalid?' aria-invalid="true"':''}`;
@@ -499,7 +527,7 @@
     }
     function testRowValues(row,plan,records) {
       const allocations=allocationsFor(row,plan);
-      return {...row,author:plan.author,...planAudit(row,plan),
+      return {...row,status:statusLabel(plan),planId:plan.id,author:plan.author,...planAudit(row,plan),
         testBatch:model.gradeLabel(rulesFor(plan),testBatchValue(plan,row)),materialType:allocationLabels(allocations),
         demandPercent:allocations.map(({percent})=>percent==null?'—':`${percent}%`).join('\n'),
         demandQuantity:demandQuantity(testQuantities(row,plan,allocations),allocations),...linkedDemandCounts(records)};
@@ -509,18 +537,27 @@
       const rows=pager.pageRows(all,pagination);
       const totals=testTotals(all);
       const columns=visibleColumns();
+      const classFor={planId:'weekly-plan-id',spu:'weekly-spu-cell',actions:'weekly-operations'};
       return `<div class="weekly-grid-scroll" tabindex="0" aria-label="新客测试填报表，可横向滚动"><table class="weekly-grid-table weekly-test-table" aria-label="新客测试填报表">
-        <thead><tr>${columns.map(([key,label])=>`<th scope="col" class="${key==='spu'?'weekly-fixed-spu':key==='actions'?'weekly-operations':''}">${h(label)}${helpIcon(key,label)}</th>`).join('')}</tr></thead>
+        <thead><tr>${columns.map(([key,label])=>columnHeading(key,label,classFor[key])).join('')}</tr></thead>
         <tbody>${rows.map(({plan,row})=>{
           const records=linkedRow(plan,row);
           const values=testRowValues(row,plan,records);
-          return `<tr data-weekly-test-row="${h(row.id)}">${columns.map(column=>column[0]==='actions'?operationCell(row,plan,records):testCell(plan,row,values,column)).join('')}</tr>`;
+          const cells=columns.map(column=>{
+            if(column[0]==='status')return statusCell(plan,row);
+            if(column[0]==='planId')return copyCell(values.planId,classFor.planId);
+            if(column[0]==='actions')return operationCell(row,plan,records);
+            return testCell(plan,row,values,column);
+          }).join('');
+          return `<tr data-weekly-test-row="${h(row.id)}" data-weekly-entry="${h(selectionKey(plan.id,row.id))}"${highlightedRow===selectionKey(plan.id,row.id)?' data-weekly-target':''}>${cells}</tr>`;
         }).join('')||`<tr><td colspan="${columns.length}" class="weekly-empty">${plans.some(plan=>plan.rows.length)?'暂无符合筛选条件的计划。':'暂无计划。'}</td></tr>`}</tbody>
         ${totalsFooter(columns,totals)}
       </table></div>${pageMarkup(all.length)}`;
     }
     function canGenerateDrafts(plan) {
-      return Boolean(plan?.rows.length&&(kind(plan)==='spu'||kind(plan)==='test'&&plan.batch)&&plan.week===currentWeek()&&plan.submittedAt&&!plan.generationFinishedAt&&(plan.authorId===currentUser.id||isManager));
+      return Boolean(plan?.rows.length&&plan.submittedAt&&!plan.generationFinishedAt
+        &&(kind(plan)==='test'?plan.batch:plan.week===currentWeek())
+        &&(plan.authorId===currentUser.id||isManager));
     }
     function canWithdraw(plan) {
       if(!plan?.rows.length||plan.authorId!==currentUser.id||plan.week!==currentWeek()||!plan.submittedAt)return false;
@@ -531,30 +568,66 @@
       return `<details class="vg-column-picker" data-weekly-columns>
         <summary>显示列 <span class="vg-column-icon" aria-hidden="true"><i></i><i></i><i></i></span></summary>
         <div class="vg-column-menu"><label class="vg-column-option vg-column-all"><input type="checkbox" data-weekly-columns-all${hiddenColumns.length?'':' checked'}>全选 / 全不选</label>
-        <div class="vg-column-options">${columnOptions().map(([key,label])=>`<label class="vg-column-option"><input type="checkbox" data-weekly-column="${h(key)}"${hiddenColumns.includes(key)?'':' checked'}${key==='spu'?' disabled':''}><span>${h(label)}</span></label>`).join('')}</div></div>
+        <div class="vg-column-options">${columnOptions().map(([key,label])=>`<label class="vg-column-option"><input type="checkbox" data-weekly-column="${h(key)}"${hiddenColumns.includes(key)?'':' checked'}${requiredColumns.includes(key)?' disabled':''}><span>${h(label)}</span></label>`).join('')}</div></div>
       </details>`;
     }
+    function checkedRows(plans=scopedPlans()) {
+      return pager.pageRows(visibleRows(plans),pagination)
+        .filter(({plan,row})=>selectedPlans.has(selectionKey(plan.id,row.id)));
+    }
+    function refreshSelection() {
+      const checks=[...root.querySelectorAll('[data-weekly-check]')];
+      const checked=checks.filter(input=>selectedPlans.has(input.dataset.weeklyCheck));
+      for(const input of checks)input.checked=selectedPlans.has(input.dataset.weeklyCheck);
+      const all=root.querySelector('[data-weekly-check-all]');
+      all.disabled=!checks.length;
+      all.checked=checks.length>0&&checked.length===checks.length;
+      all.indeterminate=checked.length>0&&checked.length<checks.length;
+      const rows=checkedRows();
+      const canSubmitAll=rows.every(({plan})=>canEdit(plan));
+      const canDeleteAll=rows.every(({plan,row})=>canDelete(plan,linkedRow(plan,row)));
+      root.querySelector('[data-weekly-selection-actions]').innerHTML=rows.length
+        ?`<span role="status">已选 ${rows.length} 条</span>
+          <button type="button" class="button primary" data-weekly-action="submit"${canSubmitAll?'':' disabled title="请选择本人本周的草稿计划"'}>提交计划</button>
+          <button type="button" class="button secondary" data-weekly-action="delete"${canDeleteAll?'':' disabled title="请选择本人且关联需求数为 0 的计划"'}>删除</button>`
+        :'';
+    }
+    function changeSelection(input) {
+      const keys=input.hasAttribute('data-weekly-check-all')
+        ?[...root.querySelectorAll('[data-weekly-check]')].map(check=>check.dataset.weeklyCheck)
+        :[input.dataset.weeklyCheck];
+      for(const key of keys){
+        if(input.checked)selectedPlans.add(key);
+        else selectedPlans.delete(key);
+      }
+      refreshSelection();
+    }
     function toolbar(plans) {
-      const draft=ownDraft();
-      const pending=canEdit(draft)&&draft.rows.length>0;
       const visible=visibleRows(plans);
       return `<div class="weekly-plan-toolbar">
         <div><button type="button" class="button secondary" data-weekly-action="add">＋ 新增计划</button><button type="button" class="button secondary" data-weekly-action="export" ${visible.length?'':'disabled'}>导出</button></div>
         <div><span data-weekly-save role="status">${h(savedMessage)}</span>
         ${plans.filter(canGenerateDrafts).map(plan=>`<button type="button" class="button secondary" data-weekly-action="retry-generation" data-weekly-plan="${h(plan.id)}">${plan.generationError||plan.batch?'重试生成草稿':'补生成草稿'}</button>`).join('')}
         ${plans.filter(canWithdraw).map(plan=>`<button type="button" class="button secondary" data-weekly-action="withdraw" data-weekly-plan="${h(plan.id)}">撤回提交</button>`).join('')}
-        ${columnPicker()}${pending?'<button type="button" class="button primary" data-weekly-action="submit">提交计划</button>':''}</div>
+        ${columnPicker()}<div class="weekly-selection-actions" data-weekly-selection-actions></div></div>
       </div>`;
     }
     const tableMarkup=plans=>tab==='spu'?table(plans):testTable(plans);
     function render() {
       hideHelp();
       const plans=scopedPlans();
-      linked=visualDemands.weeklyDemandRecords(plans.map(item=>item.id));
+      linkedByRow=new Map();
+      for(const record of visualDemands.weeklyDemandRecords(plans.map(item=>item.id))){
+        if(record.deleted)continue;
+        const key=selectionKey(record.planId,record.rowId);
+        if(!linkedByRow.has(key))linkedByRow.set(key,[]);
+        linkedByRow.get(key).push(record);
+      }
       root.innerHTML=`<div class="vd-main-tabs vd-page-tabs" role="tablist" aria-label="周度素材计划">${[...tabs].map(([key,label])=>`<button type="button" role="tab" id="weekly-tab-${key}" aria-selected="${key===tab}" aria-controls="weekly-plan-panel" tabindex="${key===tab?0:-1}" class="${key===tab?'active':''}" data-weekly-tab="${key}">${label}</button>`).join('')}</div>
         <section id="weekly-plan-panel" role="tabpanel" aria-labelledby="weekly-tab-${tab}">${filterBar()}${toolbar(plans)}
         ${storageProblem?'<p class="weekly-storage-error" role="alert">无法读取已保存的填报记录。</p>':''}${errorMessage?`<p class="weekly-storage-error" role="alert">${h(errorMessage)}</p>`:''}${errors.length?`<ul class="weekly-issues" role="alert">${errors.map(item=>`<li>${h(item.message)}</li>`).join('')}</ul>`:''}
         ${plans.filter(item=>item.rows.length&&item.generationError).map(item=>`<p class="weekly-storage-error">${h(item.author)} · ${h(item.generationError)}</p>`).join('')}<div data-weekly-table>${tableMarkup(plans)}</div></section>`;
+      refreshSelection();
     }
 
     function visibleForm(id) { return document.getElementById(id); }
@@ -601,6 +674,7 @@
       hideHelp();
       root.querySelector('[data-weekly-table]').innerHTML=tableMarkup(scopedPlans());
       restoreGridScroll(scroller);
+      refreshSelection();
     }
     function refreshEditedCell(plan,input,row) {
       const scroller=root.querySelector('.weekly-grid-scroll');
@@ -823,31 +897,54 @@
         if(issue)toast(issue.message,'warning');
       }catch(error){toast(error.message,'warning');}
     }
-    function deleteRow(id,planId) {
-      const plan=scopedPlan(planId);
-      const row=plan?.rows.find(item=>item.id===id);
-      if(!row||!canDelete(plan,linkedRow(plan,row)))return;
+    function groupedSelection(selection) {
+      const groups=new Map();
+      for(const {plan,row} of selection){
+        if(!groups.has(plan.id))groups.set(plan.id,{plan,rows:[]});
+        groups.get(plan.id).rows.push(row);
+      }
+      return [...groups.values()];
+    }
+    function resolveSelection(store,groups,type) {
+      return groups.map(({plan:expected,rows:originals})=>{
+        const plan=store.plans.find(item=>item.id===expected.id);
+        if(!plan||kind(plan)!==type||plan.authorId!==expected.authorId
+          ||plan.week!==expected.week||plan.submittedAt!==expected.submittedAt)throw new Error('计划已更新，请刷新后重试。');
+        const byId=new Map(plan.rows.map(row=>[row.id,row]));
+        const rows=originals.map(original=>{
+          const row=byId.get(original.id);
+          if(!row||JSON.stringify(row)!==JSON.stringify(original))throw new Error('计划已更新，请刷新后重试。');
+          return row;
+        });
+        return {plan,rows};
+      });
+    }
+    function deleteSelectedPlans() {
+      const selection=checkedRows(),type=tab;
+      if(!selection.length||selection.some(({plan,row})=>!canDelete(plan,linkedRow(plan,row))))return;
+      const groups=groupedSelection(selection);
       const remove=()=>{
         try{
           save(latest=>{
-            const current=latest.plans.find(item=>item.id===planId);
-            const record=current?.rows.find(item=>item.id===id);
-            if(!record||current.submittedAt!==plan.submittedAt||JSON.stringify(record)!==JSON.stringify(row)){
-              throw new Error('计划已更新，请刷新后重试。');
+            const targets=resolveSelection(latest,groups,type);
+            const records=visualDemands.weeklyDemandRecords(targets.map(({plan})=>plan.id),{fresh:true});
+            const linkedKeys=new Set(records.filter(record=>!record.deleted).map(record=>selectionKey(record.planId,record.rowId)));
+            for(const {plan,rows} of targets){
+              if(!canDelete(plan,[]))throw new Error('只能删除本人的计划。');
+              if(rows.some(row=>linkedKeys.has(selectionKey(plan.id,row.id))))throw new Error('选中的计划存在关联需求，无法删除。');
+              const ids=new Set(rows.map(row=>row.id));
+              plan.rows=plan.rows.filter(row=>!ids.has(row.id));
             }
-            const demands=visualDemands.weeklyDemandRecords([planId],{fresh:true}).filter(item=>item.rowId===id);
-            if(demands.some(item=>!item.deleted))throw new Error('该计划存在关联需求，无法删除。');
-            if(!canDelete(current,demands))throw new Error('当前计划无法删除。');
-            current.rows=current.rows.filter(item=>item.id!==id);
           });
-          if(!plan.submittedAt)errors=errors.filter(item=>item.rowId!==id);
-          errorMessage='';savedMessage='已删除';render();closeDialog();
+          const deletedIds=new Set(selection.map(({row})=>row.id));
+          errors=errors.filter(issue=>!deletedIds.has(issue.rowId));
+          if(!errors.length)errorMessage='';
+          selectedPlans.clear();
+          savedMessage=`已删除 ${selection.length} 条计划`;
+          closeDialog();render();
         }catch(error){toast(error.message,'warning');}
       };
-      const fields=kind(plan)==='spu'?model.fillFields:Object.keys(row).filter(key=>!['id','testStatus','createdAt','createdBy'].includes(key));
-      const hasContent=fields.some(key=>row[key]!==''&&row[key]!=null);
-      if(plan.submittedAt||hasContent)dialog('删除计划',`<p>确定删除 ${h(row.spu||'这条记录')} 对应的计划？</p>`,'确认删除',remove);
-      else remove();
+      dialog('删除计划',`<p>确定删除选中的 ${selection.length} 条计划？</p>`,'确认删除',remove);
     }
     function addRow() {
       const test=tab==='test';
@@ -857,6 +954,7 @@
         const plan=writableDraft(latest);
         plan.rows.unshift(newRow(latest,row));
       });
+      selectedPlans.clear();
       showOwnDraft();
       savedMessage='已自动保存';render();root.querySelector(`[data-weekly-row="${id}"][data-weekly-field="spu"]`)?.focus();
     }
@@ -866,14 +964,23 @@
     }
     function submit() {
       const type=tab;
-      const draft=ownDraft();
-      if(!canEdit(draft)||!draft.rows.length)return;
+      const selection=checkedRows();
+      if(!selection.length||selection.some(({plan})=>!canEdit(plan)))return;
+      const groups=groupedSelection(selection);
+      const keys=new Set(selection.map(({plan,row})=>selectionKey(plan.id,row.id)));
       function showIssues(issues) {
         errors=issues;errorMessage='请补齐标记字段后重新提交。';
         showOwnDraft();
         const index=visibleRows(scopedPlans()).findIndex(({row})=>row.id===issues[0]?.rowId);
         if(index>=0)pagination.page=Math.floor(index/pagination.size)+1;
         render();root.querySelector('[aria-invalid="true"]')?.focus();
+      }
+      let submissionSummary=`将提交选中的 ${selection.length} 条草稿计划，生成的视觉需求草稿使用同一 DDL。`;
+      if(type==='test'){
+        const issues=groups.flatMap(({plan,rows})=>validationIssues({...plan,rows}));
+        if(issues.length){showIssues(issues);return;}
+        const total=selection.reduce((sum,{row})=>sum+BigInt(row.testTotal),0n);
+        submissionSummary=`选中的 ${selection.length} 条计划将按素材类型生成 ${total} 条视觉组制作草稿，统一使用所选 DDL。`;
       }
       const today=now().slice(0,10);
       const defaultDdl=model.addDays(model.monday(today),11);
@@ -883,7 +990,8 @@
         const ddl=new FormData(form).get('ddl');
         const submittedAt=now();
         if(!model.validDeadline(ddl,submittedAt.slice(0,10))){toast('请填写有效的 DDL 日期，且不得早于下需日期。','warning');return;}
-        const invalid=[...root.querySelectorAll('[data-weekly-field]')].find(input=>!input.checkValidity());
+        const invalid=[...root.querySelectorAll('[data-weekly-field]')].find(input=>
+          keys.has(selectionKey(input.dataset.weeklyPlan,input.dataset.weeklyRow))&&!input.checkValidity());
         if(invalid){closeDialog();invalid.reportValidity();invalid.focus();return;}
         let latestIssues=[];
         const updatedRules=model.readGradeRules();
@@ -893,31 +1001,39 @@
           toast(type==='spu'?'自评等级规则已更新，请核对需求数量后重新提交。':'自评等级规则已更新，请核对测试批次后重新提交。','warning');
           return;
         }
+        const submittedIds=[];
         try{save(latest=>{
-          const plan=writableDraft(latest,type,draft.week,draft.id);
-          latestIssues=validationIssues(plan);
+          const targets=resolveSelection(latest,groups,type);
+          if(targets.some(({plan})=>!canEdit(plan)))throw new Error('请选择本人本周的草稿计划。');
+          latestIssues=targets.flatMap(({plan,rows})=>validationIssues({...plan,rows}));
           if(latestIssues.length)throw new Error('请补齐标记字段后重新提交。');
-          if(JSON.stringify(plan.rows)!==JSON.stringify(draft.rows))throw new Error('计划内容已更新，请刷新后重新提交。');
-          plan.settings={...settings(plan,latest)};
-          plan.gradeRules=gradeRules;
-          plan.ddl=ddl;
-          if(type==='test')for(const row of plan.rows){
-            row.testBatch=model.normalizeTestCell('testBatch',row.testBatch,gradeRules);
-            row.testAllocation=allocationsFor(row,plan);
-            row.testStatus='待制作';
+          for(const {plan,rows} of targets){
+            const partial=rows.length<plan.rows.length;
+            const id=partial?newId('PLAN'):plan.id;
+            if(type==='test')for(const row of rows){
+              row.testBatch=model.normalizeTestCell('testBatch',row.testBatch,gradeRules);
+              row.testAllocation=allocationsFor(row,plan);
+              row.testStatus='待制作';
+            }
+            const submitted={...plan,id,rows,settings:{...settings(plan,latest)},gradeRules,ddl,submittedAt,batch:`BATCH-${id}`};
+            if(partial){
+              const ids=new Set(rows.map(row=>row.id));
+              plan.rows=plan.rows.filter(row=>!ids.has(row.id));
+              latest.plans.unshift(submitted);
+            }else Object.assign(plan,submitted);
+            submittedIds.push(id);
           }
-          plan.submittedAt=submittedAt;
-          plan.batch=`BATCH-${plan.id}`;
         });}catch(error){
           if(latestIssues.length){closeDialog();reload();showIssues(latestIssues);}
           else toast(error.message,'warning');
           return;
         }
         closeDialog();
+        selectedPlans.clear();
         errors=[];errorMessage='';
-        generateDrafts(draft.id);
+        for(const id of submittedIds)generateDrafts(id);
       };
-      dialog('提交计划',`<form id="weeklyDdlForm" class="weekly-config-form"><label>DDL日期<input name="ddl" type="date" min="${today}" value="${defaultDdl}" required></label></form><p>将提交本人本周的 ${draft.rows.length} 条未提交计划，生成的视觉需求草稿使用同一 DDL。</p>`,'确认',submitWithDeadline);
+      dialog('提交计划',`<form id="weeklyDdlForm" class="weekly-config-form"><label>DDL日期<input name="ddl" type="date" min="${today}" value="${defaultDdl}" required></label></form><p>${h(submissionSummary)}</p>`,'确认',submitWithDeadline);
       visibleForm('weeklyDdlForm')?.addEventListener('submit',event=>{event.preventDefault();submitWithDeadline();});
     }
     function withdraw(planId) {
@@ -975,9 +1091,10 @@
       generateDrafts(item.id);
     }
     function linkedDemands(rowId,planId) {
-      if(!scopedPlans().some(plan=>plan.id===planId))return;
-      const rows=linked.filter(item=>item.planId===planId&&item.rowId===rowId&&!item.deleted);
-      const labels=new Map(model.planDirections(scopedPlan(planId)).map(({key,label})=>[key,label]));
+      const plan=scopedPlan(planId),row=plan?.rows.find(item=>item.id===rowId);
+      if(!row)return;
+      const rows=linkedRow(plan,row);
+      const labels=new Map(model.planDirections(plan).map(({key,label})=>[key,label]));
       dialog('生成的视觉需求',`<ul class="weekly-linked-list">${rows.map(row=>`<li>${h(row.id)} · ${h(row.direction||labels.get(row.directionKey)||row.directionKey)} ${row.canOpen?`<button type="button" class="text-button" data-weekly-open-demand="${h(row.id)}">查看详情</button>`:''}</li>`).join('')}</ul>`,'关闭',closeDialog);
       document.querySelector('.weekly-linked-list').addEventListener('click',event=>{
         const id=event.target.closest('[data-weekly-open-demand]')?.dataset.weeklyOpenDemand;
@@ -986,7 +1103,7 @@
     }
     function exportPlan() {
       const test=tab==='test';
-      const reportColumns=test?model.testColumns:spuColumns.filter(([key])=>key!=='actions');
+      const reportColumns=columnOptions().filter(([key])=>key!=='actions');
       const headers=['填报周','计划周',...reportColumns.map(([,label])=>label)];
       const rows=scopedPlans().flatMap(plan=>activeRows(plan).map(row=>{
         const range=model.period(plan.week,settings(plan));
@@ -1005,8 +1122,20 @@
       const selected=(key,allowed)=>[...new Set((Array.isArray(fields[key])?fields[key]:[]).filter(value=>allowed.includes(value)))];
       const knownOwners=ownerOptions().map(([key])=>key);
       const owner=selected('owner',knownOwners);
+      const count=value=>{
+        const input=String(value??'').trim();
+        if(input&&(!/^\d+$/.test(input)||!Number.isSafeInteger(Number(input))))throw new Error('关联需求数须为非负整数。');
+        return input?Number(input):null;
+      };
+      const linkedDemandsMin=count(fields.linkedDemandsMin??fields.linkedDemands);
+      const linkedDemandsMax=count(fields.linkedDemandsMax??fields.linkedDemands);
+      if(linkedDemandsMin!==null&&linkedDemandsMax!==null&&linkedDemandsMin>linkedDemandsMax)
+        throw new Error('关联需求数最小值不能大于最大值。');
       const next={
-        owner:!isManager||(fields.owner?.length&&!owner.length)?[currentUser.id]:owner,
+        status:selected('status',statuses),
+        planId:typeof fields.planId==='string'?fields.planId.trim().slice(0,200):'',
+        linkedDemandsMin,linkedDemandsMax,
+        owner:fields.owner?.length&&!owner.length?[currentUser.id]:owner,
         stage:tab==='spu'?selected('stage',model.stages):[],
         grade:tab==='spu'?selected('grade',gradeFilterOptions().map(([key])=>key)):[],
         spu:typeof fields.spu==='string'?fields.spu.trim().slice(0,80):''
@@ -1027,18 +1156,18 @@
         const stored=JSON.parse(localStorage.getItem(preferenceKey()));
         if(!stored?.filter)return;
         filter=normalizeFilters(stored.filter);
-        if(Array.isArray(stored.hiddenColumns))hiddenColumns=columnOptions().map(([key])=>key).filter(key=>key!=='spu'&&stored.hiddenColumns.includes(key));
+        if(Array.isArray(stored.hiddenColumns))hiddenColumns=columnOptions().map(([key])=>key).filter(key=>!requiredColumns.includes(key)&&stored.hiddenColumns.includes(key));
       }catch{ /* A stale preference falls back to the default view. */ }
     }
     function readFilterForm(form) {
       const values=new FormData(form);
-      return {...Object.fromEntries(values),owner:values.getAll('owner'),stage:values.getAll('stage'),grade:values.getAll('grade')};
+      return {...Object.fromEntries(values),status:values.getAll('status'),owner:values.getAll('owner'),stage:values.getAll('stage'),grade:values.getAll('grade')};
     }
     function applyFilters(fields,persist=false) {
       try {
         const next=normalizeFilters(fields);
         if(persist)localStorage.setItem(preferenceKey(),JSON.stringify({filter:next,hiddenColumns}));
-        filter=next;pagination.page=1;clearFeedback();render();
+        filter=next;pagination.page=1;highlightedRow='';selectedPlans.clear();clearFeedback();render();
         if(persist)toast('已保存筛选条件和显示列。','success');
       }catch(error){toast(error.message||'保存筛选失败，请重试。','warning');}
     }
@@ -1046,10 +1175,32 @@
       if(!tabs.has(next)||tab===next)return;
       const owner=filter.owner;
       tab=next;
+      filtersExpanded=false;
       loadPreferences({...defaultFilter(),owner});
-      pagination.page=1;clearFeedback();render();root.querySelector(`#weekly-tab-${tab}`)?.focus();
+      pagination.page=1;highlightedRow='';selectedPlans.clear();clearFeedback();render();root.querySelector(`#weekly-tab-${tab}`)?.focus();
     }
-    const actions={add:addRow,submit,withdraw,'retry-generation':retryGeneration,export:exportPlan,reset:()=>applyFilters(defaultFilter())};
+    function openLinkedRow(planId,rowId,showPage) {
+      reload();
+      const plan=data.plans.find(item=>item.id===planId&&canViewPlan(item));
+      if(storageProblem||!plan?.rows.some(row=>row.id===rowId)){
+        toast('未找到可查看的来源计划行。','warning');
+        return;
+      }
+      tab=kind(plan);
+      filtersExpanded=false;
+      loadPreferences();
+      filter=normalizeFilters({planId,owner:[plan.authorId]});
+      selectedPlans.clear();
+      clearFeedback();
+      highlightedRow=selectionKey(planId,rowId);
+      const index=visibleRows(scopedPlans()).findIndex(({plan,row})=>selectionKey(plan.id,row.id)===highlightedRow);
+      pagination.page=Math.floor(index/pagination.size)+1;
+      showPage();
+      const target=root.querySelector('[data-weekly-target] .weekly-status-cell');
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    }
+    const actions={add:addRow,submit,delete:deleteSelectedPlans,withdraw,'retry-generation':retryGeneration,export:exportPlan,reset:()=>applyFilters(defaultFilter())};
     const menus='[data-weekly-columns],[data-weekly-multi],[data-weekly-date-range]';
     document.addEventListener('click',event=>{
       const current=event.target.closest?.(menus);
@@ -1097,10 +1248,16 @@
           }
         }
         if(d.weeklyTab)setTab(d.weeklyTab);
-        if(d.weeklyPage){pagination.page=Number(d.weeklyPage);render();}
+        if(d.weeklyPage){pagination.page=Number(d.weeklyPage);selectedPlans.clear();render();}
+        if(d.weeklyAction==='toggle-filters'){
+          filtersExpanded=!filtersExpanded;
+          button.closest('form').classList.toggle('is-collapsed',!filtersExpanded);
+          button.setAttribute('aria-expanded',String(filtersExpanded));
+          button.textContent=filtersExpanded?'收起 ⌃':'展开 ⌄';
+          return;
+        }
         if(d.weeklyAction)actions[d.weeklyAction]?.(d.weeklyPlan);
         if(d.weeklyStageRefresh)refreshStage(d.weeklyStageRefresh,d.weeklyPlan);
-        if(d.weeklyDelete)deleteRow(d.weeklyDelete,d.weeklyPlan);
         if(d.weeklyLinks)linkedDemands(d.weeklyLinks,d.weeklyPlan);
       }catch(error){toast(error.message||'操作失败，请重试。','warning');}
     });
@@ -1142,9 +1299,10 @@
     root.addEventListener('change',event=>{
       const input=event.target,d=input.dataset;
       try{
+        if(input.matches('[data-weekly-check],[data-weekly-check-all]')){changeSelection(input);return;}
         if(d.weeklyField)updateCell(input);
         if(input.id==='weeklyPageSize'&&pager.pageSizes.includes(Number(input.value))){
-          pagination.size=Number(input.value);pagination.page=1;render();
+          pagination.size=Number(input.value);pagination.page=1;selectedPlans.clear();render();
         }
         if(d.weeklyColumn||input.hasAttribute('data-weekly-columns-all'))changeColumns(input);
         const multi=input.closest?.('[data-weekly-multi]');
@@ -1185,7 +1343,7 @@
     });
     reload();
     loadPreferences();
-    return {render(){reload();gradeRules=model.readGradeRules();render();}};
+    return {openLinkedRow,render(){reload();gradeRules=model.readGradeRules();render();}};
   };
 })();
 
