@@ -133,6 +133,7 @@
     const ratioByGrade=percentage=>enabledGrades().map(([grade,rule])=>`${rule.label||grade+'级'} ${percentage(rule.copyPercent)}%`).join('，');
     const columnHelp={
       inventoryCopy:inventoryHelp,inventoryCreative:inventoryHelp,inventoryTotal:inventoryHelp,
+      linkedDemands:'不包含草稿状态需求',
       stage:`<strong>平台默认根据下述规则和BI数据判断阶段，支持修改，修改后阶段覆盖平台自动判断的阶段。规则：</strong>
         <dl class="weekly-stage-rules">
           <div><dt><strong>放量（同时满足）</strong></dt><dd><ul>
@@ -265,7 +266,7 @@
     function linkedDemandCounts(records) {
       const counts={completedDemands:0,linkedDemands:0};
       for(const record of records){
-        if(record.deleted)continue;
+        if(record.deleted||record.isDraft||record.status==='草稿')continue;
         counts.linkedDemands++;
         if(record.status==='已完成')counts.completedDemands++;
       }
@@ -274,7 +275,7 @@
     function matchesLinkedDemandRange(plan,row) {
       const {linkedDemandsMin:min,linkedDemandsMax:max}=filter;
       if(min==null&&max==null)return true;
-      const count=linkedRow(plan,row).length;
+      const count=linkedDemandCounts(linkedRow(plan,row)).linkedDemands;
       return (min==null||count>=min)&&(max==null||count<=max);
     }
     function filteredDemandCounts(rows) {
@@ -586,7 +587,7 @@
       root.querySelector('[data-weekly-selection-actions]').innerHTML=rows.length
         ?`<span role="status">已选 ${rows.length} 条</span>
           <button type="button" class="button primary" data-weekly-action="submit"${canSubmitAll?'':' disabled title="请选择本人本周的草稿计划"'}>提交计划</button>
-          <button type="button" class="button secondary" data-weekly-action="delete"${canDeleteAll?'':' disabled title="请选择本人且关联需求数为 0 的计划"'}>删除</button>`
+          <button type="button" class="button secondary" data-weekly-action="delete"${canDeleteAll?'':' disabled title="请选择本人且没有关联需求的计划，删除校验包含草稿需求"'}>删除</button>`
         :'';
     }
     function changeSelection(input) {
