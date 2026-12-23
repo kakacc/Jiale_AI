@@ -66,7 +66,32 @@
     if(demand.demandType===influencerDemandType)return true;
     return !(byType&&demand.demandType==='ad-team')&&usesPostNumber(demand.expression);
   }
-  function postNumberWarning(store,demand,byType=false){const number=String(demand.owner||'').trim();return usesDemandPostNumber(demand,byType)&&number&&(store.demands||[]).some(other=>!other.deletedAt&&other.id!==demand.id&&usesDemandPostNumber(other,byType)&&String(other.owner||'').trim()===number)?'该帖子编号已存在，仍可继续填写和保存。':'';}
+  const influencerAccountToken=value=>String(value??'').replace(/[^A-Za-z0-9]/g,'');
+  const normalizePostNumber=value=>String(value??'').trim();
+  const activeInfluencerPostNumber=demand=>demand?.demandType===influencerDemandType&&!demand.deletedAt?normalizePostNumber(demand.owner):'';
+  function influencerPostNumberIssue(store,demand){
+    const number=activeInfluencerPostNumber(demand);
+    return number&&store.demands.some(other=>other.id!==demand.id&&activeInfluencerPostNumber(other)===number)
+      ?'帖子编号已存在，请填写唯一的帖子编号。':'';
+  }
+  function assertUniqueInfluencerPostNumber(store,demand){
+    const issue=influencerPostNumberIssue(store,demand);
+    if(issue)throw Object.assign(new Error(issue),{field:'owner'});
+  }
+  function assertUniqueInfluencerPostChanges(previous,next){
+    const original=new Map(previous.map(demand=>[demand.id,activeInfluencerPostNumber(demand)]));
+    for(const demand of next){
+      const number=activeInfluencerPostNumber(demand);
+      if(number&&number!==original.get(demand.id))assertUniqueInfluencerPostNumber({demands:next},demand);
+    }
+  }
+  function postNumberWarning(store,demand,byType=false,uniqueInfluencerPostNumber=false){
+    if(uniqueInfluencerPostNumber&&demand.demandType===influencerDemandType)return influencerPostNumberIssue(store,demand);
+    const number=normalizePostNumber(demand.owner);
+    return usesDemandPostNumber(demand,byType)&&number&&(store.demands||[]).some(other=>
+      !other.deletedAt&&other.id!==demand.id&&usesDemandPostNumber(other,byType)&&normalizePostNumber(other.owner)===number
+    )?'该帖子编号已存在，仍可继续填写和保存。':'';
+  }
   function validateProducer(demand,owner,validOwners=[],required=true,byType=false){const value=String(owner||'').trim();if(usesDemandPostNumber(demand,byType)){if(required&&!value)throw new Error('请输入帖子编号。');if(value.length>200)throw new Error('帖子编号最多200个字符。');}else if((required&&!value)||(value&&validOwners.length&&!validOwners.includes(value)))throw new Error('请选择平台内的制作人。');return value;}
   function assignDemandProducer(store,id,owner,actor='管理员',validOwners=[],byType=false) {
     const d=store.demands.find(v=>v.id===id);if(!d)throw new Error('需求不存在。');
@@ -153,10 +178,11 @@
       demandDateFilters.every(([prefix,_label,field])=>{const date=dateValue(demand[field]);return (!f[prefix+'Start']||(date&&date>=f[prefix+'Start']))&&(!f[prefix+'End']||(date&&date<=f[prefix+'End']));});
   }
   function filterStorageKey(userId) {if(!userId||typeof userId!=='string')throw new Error('缺少登录人员标识，暂时无法保存筛选。');return 'ai-visual-demand-filters-v1:'+encodeURIComponent(userId);}
-  function encodeFilterPreference(userId,filters,multiple=false,hiddenColumns,includeDraftProgress=false) {
+  function encodeFilterPreference(userId,filters,multiple=false,hiddenColumns,includeDraftProgress=false,columnLayout) {
     filterStorageKey(userId);
     const preference={version:1,userId,filters:validateDemandFilters(filters,multiple,includeDraftProgress)};
     if(multiple&&Array.isArray(hiddenColumns))preference.hiddenColumns=filterValues(hiddenColumns).filter(key=>key!=='submissionState');
+    if(multiple&&columnLayout)preference.columnLayout=columnLayout;
     return JSON.stringify(preference);
   }
   function decodeFilterPreference(userId,value,multiple=false,includeDraftProgress=false) {
@@ -167,8 +193,57 @@
   const materialFilterDefaults={materialId:'',name:'',sourceDemand:'',demandType:'',spu:'',producer:'',completionStart:'',completionEnd:''};
   const currentMaterialFilterDefaults={
     materialId:'',name:'',sourceDemandId:'',sourceDemandName:'',demandType:'',spu:'',requester:'',producer:'',version:'',
-    startedStart:'',startedEnd:'',createdStart:'',createdEnd:'',creator:''
+    startedStart:'',startedEnd:'',createdStart:'',createdEnd:'',creator:'',cleanupStart:'',cleanupEnd:'',
+    adCountMin:'',adCountMax:'',namingCountMin:'',namingCountMax:''
   };
+  const materialCountFilters=[['adCount','投放广告数'],['namingCount','广告命名数']];
+  const beijingOffset=8*60*60*1000,dayMillis=24*60*60*1000;
+  const beijingDay=at=>new Date(at+beijingOffset).toISOString().slice(0,10);
+  const monthlyCleanupTime=(year,month)=>Date.UTC(year,month,1,23,59,59)-beijingOffset;
+  function materialCleanupDate(material) {
+    const created=String(material.createdAt||'').trim();
+    const at=Date.parse(created);
+    const day=/(?:Z|[+-]\d{2}:?\d{2})$/i.test(created)&&Number.isFinite(at)?beijingDay(at):dateValue(created);
+    if(!day)return '';
+    const [year,month]=day.split('-').map(Number);
+    return beijingDay(monthlyCleanupTime(year+1,month))+' 23:59:59';
+  }
+  function materialUploadExpired(material,at=Date.now()) {
+    const deadline=materialCleanupDate(material);
+    return Boolean(deadline&&Date.parse(deadline.replace(' ','T')+'+08:00')<=at);
+  }
+  function assertMaterialCanAddFiles(material,media) {
+    if(material&&materialUploadExpired(material)&&media?.files?.some(file=>!material.media?.files?.some(saved=>saved.id===file.id)))
+      throw new Error('已到素材清理时间，不支持上传文件。');
+  }
+  function materialCleanupSchedule(at) {
+    const [year,month]=beijingDay(at).split('-').map(Number);
+    const thisMonth=monthlyCleanupTime(year,month-1);
+    return at<thisMonth?{latest:monthlyCleanupTime(year,month-2),next:thisMonth}
+      :{latest:thisMonth,next:monthlyCleanupTime(year,month)};
+  }
+  function materialCleanupWindow(at) {
+    return {cleanupStart:beijingDay(at),cleanupEnd:beijingDay(at+29*dayMillis)};
+  }
+  function isMaterialCleanupUpcoming(material,at) {
+    const date=materialCleanupDate(material);
+    return Boolean(date&&material.media?.files?.some(file=>!file.cleanedAt)&&
+      Date.parse(date.replace(' ','T')+'+08:00')>at&&date.slice(0,10)<=materialCleanupWindow(at).cleanupEnd);
+  }
+  function stageMaterialCleanup(store,at) {
+    const {latest}=materialCleanupSchedule(at),cleaned=new Set();
+    for(const material of store.materials){
+      const date=materialCleanupDate(material);
+      if(!date||Date.parse(date.replace(' ','T')+'+08:00')>latest)continue;
+      for(const file of material.media?.files||[]){
+        if(file.cleanedAt)continue;
+        file.cleanedAt=new Date(at).toISOString();
+        cleaned.add(file.id);
+      }
+    }
+    if(cleaned.size)store.pendingMaterialFileCleanup=[...new Set([...(store.pendingMaterialFileCleanup||[]),...cleaned])];
+    return cleaned;
+  }
   const materialMultiFilters=['demandType','spu','requester','producer','version','creator'];
   const materialVersion=(material,demand)=>material.version||demand?.version||'V1';
   function materialCreator(material,demand){
@@ -189,15 +264,20 @@
   }
   function validateMaterialFilters(input,byType=false) {
     const f=normalizeMaterialFilters(input,byType);
-    for(const [prefix,label] of byType?[['started','开始日期'],['created','创建时间']]:[['completion','完成日期']]){
+    for(const [prefix,label] of byType?[['started','开始日期'],['created','创建时间'],['cleanup','素材清理日期']]:[['completion','完成日期']]){
       const start=f[prefix+'Start'],end=f[prefix+'End'];
       if([start,end].some(value=>value&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||dateValue(value)!==value)))throw new Error(label+'格式无效，请重新选择日期。');
       if(start&&end&&start>end)throw new Error(label+'范围的开始日期不能晚于结束日期。');
     }
     if(filterValues(f.demandType).some(value=>!(byType?currentDemandTypes:demandTypes).some(type=>type.value===value)))throw new Error('需求类型筛选无效，请重新选择。');
+    if(byType)for(const [key,label] of materialCountFilters){
+      const min=f[key+'Min'],max=f[key+'Max'];
+      if([min,max].some(value=>value&&(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value)))))throw new Error(label+'须为非负整数。');
+      if(min&&max&&Number(min)>Number(max))throw new Error(label+'最小值不能大于最大值。');
+    }
     return f;
   }
-  function materialMatchesFilters(material,demand,input,generatedName='',byType=false) {
+  function materialMatchesFilters(material,demand,input,generatedName='',byType=false,counts) {
     const f=normalizeMaterialFilters(input,byType),includes=(value,query)=>!query||String(value||'').toLowerCase().includes(query.toLowerCase());
     const inRange=(prefix,value)=>{
       const date=dateValue(value),start=f[prefix+'Start'],end=f[prefix+'End'];
@@ -207,10 +287,16 @@
       matchesFilterValue(demand.demandType,f.demandType)&&matchesFilterValue(material.deliveredBy||demand.executionOwner||demand.owner,f.producer);
     if(!common)return false;
     if(!byType)return (!f.sourceDemand||[demand.id,demand.title].some(value=>includes(value,f.sourceDemand)))&&inRange('completion',material.deliveredAt||demand.completionDate);
+    const countMatches=([key])=>{
+      const min=f[key+'Min'],max=f[key+'Max'],count=counts?.[key];
+      return (!min||count>=Number(min))&&(!max||count<=Number(max));
+    };
     return includes(demand.id,f.sourceDemandId)&&includes(demand.title,f.sourceDemandName)&&
       matchesFilterValue(demand.requester,f.requester)&&matchesFilterValue(materialVersion(material,demand),f.version)&&
       matchesFilterValue(materialCreator(material,demand),f.creator)&&
-      inRange('started',material.startedAt||demand.startedAt)&&inRange('created',material.createdAt);
+      materialCountFilters.every(countMatches)&&
+      inRange('started',material.startedAt||demand.startedAt)&&inRange('created',material.createdAt)&&
+      (!(f.cleanupStart||f.cleanupEnd)||inRange('cleanup',materialCleanupDate(material)));
   }
   function materialFilterStorageKey(userId) {filterStorageKey(userId);return 'ai-visual-material-filters-v1:'+encodeURIComponent(userId);}
   function encodeMaterialFilterPreference(userId,filters,byType=false) {materialFilterStorageKey(userId);return JSON.stringify({version:1,kind:'materials',userId,filters:validateMaterialFilters(filters,byType)});}
@@ -249,8 +335,9 @@
   }
   const sharedRequiredFields = new Set(['title','spu','channelCategory','materialType','expression','mainSellingPoint','scene','materialCategory']);
   const visualOnlyRequiredFields = new Set(['businessChannel','productLevel','demandSource','requestDate','ddl','requester','priority']);
-  function isDemandFieldRequired(demand, field, currentVersion=false) {
+  function isDemandFieldRequired(demand, field, currentVersion=false, requireInfluencerAccount=false) {
     if(field==='demandDirection')return currentVersion&&demand.demandType==='visual-team';
+    if(field==='influencerAccount')return currentVersion&&requireInfluencerAccount&&demand.demandType===influencerDemandType;
     if(field==='version')return completesOnSubmit(demand.demandType,currentVersion);
     if(field==='owner'){
       if(completesOnSubmit(demand.demandType,currentVersion))return true;
@@ -329,23 +416,131 @@
     const saved=Boolean(demand.executionUpdatedAt);
     return {status:visualProgressStatuses.includes(demand.status)?demand.status:(['已交付','已关闭'].includes(demand.status)?'已完成':'制作中'),owner:usesDemandPostNumber(demand,byType)?demand.owner||'':saved?demand.owner||actor:actor,completionDate:saved?demand.completionDate||today:today,version:saved?demand.version||defaultDemandVersion:defaultDemandVersion};
   }
-  function validateDemandVersion(input) {
+  const versionDigits=input=>/^V?(\d+)$/i.exec(String(input??'').trim())?.[1]||'';
+  function validateDemandVersion(input,numericOnly=false) {
     const version=String(input??'').trim();
+    if(numericOnly){
+      const digits=versionDigits(version);
+      if(!digits||digits.length>=demandVersionMaxLength)throw new Error('版本仅支持数字，前缀 V 固定。');
+      return 'V'+digits;
+    }
     if(!version||version.length>demandVersionMaxLength)throw new Error('请填写版本，最多'+demandVersionMaxLength+'个字符。');
     return version;
   }
-  function writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode,naming,at,actor,material,reexecuting=false}) {
+  const duplicateMaterialNameMessage='已存在相同的素材命名，请修改版本。';
+  function materialNameWithoutVersion(name) {
+    const tokens=String(name||'').split('_');
+    if(tokens.length!==8||!tokens[6])return '';
+    return [...tokens.slice(0,6),tokens[7]].join('_');
+  }
+  function otherMaterialName(entry,target) {
+    return entry.materialId?entry.materialId!==target.materialId:entry.demandId!==target.demandId;
+  }
+  function materialVersionEntries(store,{naming,materialNaming}) {
+    const demands=new Map(store.demands.map(d=>[d.id,d]));
+    const materialDemandIds=new Set();
+    const entries=[];
+    const add=(target,names)=>{
+      for(const name of new Set(names.filter(Boolean)))entries.push({...target,name,group:materialNameWithoutVersion(name)});
+    };
+    for(const material of store.materials){
+      const demand=demands.get(material.demandId);
+      materialDemandIds.add(material.demandId);
+      if(material.deletedAt||demand?.deletedAt)continue;
+      const generated=demand?materialNaming(material,demand,{version:materialVersion(material,demand)}).name:'';
+      add({materialId:material.id,demandId:material.demandId},[generated,material.name]);
+    }
+    for(const demand of store.demands){
+      if(demand.deletedAt||demand.submissionState==='draft'||!demand.executionUpdatedAt||materialDemandIds.has(demand.id))continue;
+      const name=naming(demand,{owner:demand.executionOwner??demand.owner,completionDate:demand.completionDate,version:demand.version}).name;
+      add({materialId:'',demandId:demand.id},[name,demand.executionMaterialName]);
+    }
+    return entries;
+  }
+  function matchingMaterialNames(entries,target) {
+    const group=materialNameWithoutVersion(target.nameFor(defaultDemandVersion));
+    if(!group)return null;
+    return [...new Set(entries.filter(entry=>entry.materialId&&entry.group===group&&otherMaterialName(entry,target)).map(entry=>entry.name))];
+  }
+  function planMaterialVersions(entries,targets) {
+    const format=(target,version)=>({target,version,name:target.nameFor(version)});
+    const planned=targets.map(target=>target.manual?format(target,target.version):null);
+    const reserved=planned.filter(item=>item?.name);
+    targets.forEach((target,index)=>{
+      if(planned[index])return;
+      const group=materialNameWithoutVersion(target.nameFor(defaultDemandVersion));
+      const preferred=format(target,target.preferredVersion||defaultDemandVersion);
+      if(!group){planned[index]=preferred;return;}
+      const used=entries.filter(entry=>otherMaterialName(entry,target)).concat(reserved);
+      const retainsExisting=entries.some(entry=>!otherMaterialName(entry,target)&&entry.name===preferred.name);
+      if(retainsExisting&&!used.some(entry=>entry.name===preferred.name)){
+        planned[index]=preferred;
+      }else{
+        let highest=0n;
+        for(const {name} of used){
+          if(materialNameWithoutVersion(name)!==group)continue;
+          const number=/^V(\d+)$/i.exec(name.split('_')[6]);
+          if(number&&BigInt(number[1])>highest)highest=BigInt(number[1]);
+        }
+        const suggestion='V'+(highest+1n);
+        planned[index]=format(target,suggestion.length<=demandVersionMaxLength?suggestion:'');
+      }
+      if(planned[index].name)reserved.push(planned[index]);
+    });
+    return planned.map((item,index)=>({version:item.version,error:item.name&&(
+      entries.some(entry=>entry.name===item.name&&otherMaterialName(entry,item.target))||
+      planned.some((other,otherIndex)=>otherIndex!==index&&other.name===item.name)
+    )?duplicateMaterialNameMessage:''}));
+  }
+  function assertUniqueMaterialName(store,config,target,name) {
+    if(name&&config&&materialVersionEntries(store,config).some(entry=>entry.name===name&&otherMaterialName(entry,target)))
+      throw new Error(duplicateMaterialNameMessage);
+  }
+  const materialUploadLimitMb=50;
+  const materialUploadLimit=materialUploadLimitMb*1024*1024;
+  function assertMaterialUploadSize(files,previous=[]) {
+    const active=files.filter(file=>!file.cleanedAt);
+    if(active.reduce((total,file)=>total+file.size,0)<=materialUploadLimit)return;
+    const existing=new Map(previous.filter(file=>!file.cleanedAt).map(file=>[file.id,file.size]));
+    if(active.some(file=>existing.get(file.id)!==file.size))
+      throw new Error('单条素材的本地文件总容量不能超过 '+materialUploadLimitMb+' MB。');
+  }
+  function normalizeDeliveryMedia(value) {
+    const mode = value?.mode === 'url' ? 'url' : 'local';
+    const seen = new Set();
+    const files = Array.isArray(value?.files) ? value.files.map(file => {
+      if (typeof file?.id !== 'string' || !/^[\w-]+$/.test(file.id) || seen.has(file.id) || !['image','video'].includes(file.kind) || !file.name || !Number.isSafeInteger(file.size) || file.size <= 0)
+        throw new Error('素材文件信息无效，请重新选择文件。');
+      seen.add(file.id);
+      return {id:file.id,kind:file.kind,name:String(file.name),size:file.size,mime:String(file.mime||'')};
+    }) : [];
+    return {mode,files,coverId:seen.has(value?.coverId)?value.coverId:files[0]?.id||''};
+  }
+  function withDeliveryFileDates(media,previous,at) {
+    const existing=new Map((previous?.files||[]).map(file=>[file.id,file]));
+    const files=media.files.map(file=>{
+      const saved=existing.get(file.id);
+      if(!saved)return {...file,uploadedAt:at};
+      return {...file,...(saved.uploadedAt&&{uploadedAt:saved.uploadedAt}),...(saved.cleanedAt&&{cleanedAt:saved.cleanedAt})};
+    });
+    assertMaterialUploadSize(files,previous?.files);
+    return {...media,files};
+  }
+  function writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode,naming,at,actor,material,media,reexecuting=false}) {
+    assertMaterialCanAddFiles(material,media);
+    const savedMedia=media&&withDeliveryFileDates(media,material?.media,at);
     Object.assign(d,{status,owner,executionOwner:owner,executionUrl:url,executionUrlMode:urlMode==='auto'?'auto':'manual',completionDate,version,productionDays:days,executionUpdatedAt:at,completedAt:status==='已完成'?completionDate:'',executionMethod:d.executionMethod||'人工制作'});
     if(reexecuting)d.executionMaterialId='';
     if(naming)d.executionMaterialName=naming.missing?.length?'':naming.name;
     if(status==='制作中'&&!d.startedAt)d.startedAt=at;
-    if(!material&&!url&&status!=='已完成')return null;
+    if(!material&&!url&&!media?.files.length&&status!=='已完成')return null;
 
     const metadata={
       ...Object.fromEntries(materialBusinessFields.filter(key=>Object.hasOwn(d,key)).map(key=>[key,clone(d[key])])),
       type:({IMG:'图片',VID:'视频',GIF:'GIF'}[d.materialType]||d.materialType||'图片'),
       url,deliveredBy:owner,deliveredAt:completionDate,version,productionDays:days,updatedAt:at
     };
+    if (savedMedia) metadata.media = savedMedia;
     if(naming){
       metadata.name=naming.missing?.length?'':naming.name;
       metadata.namingRuleVersion='visual-schedule-v1';
@@ -359,22 +554,44 @@
     d.executionMaterialId=material.id;
     return material;
   }
-  function completeDemandOnSubmission(store,d,{at,actor,version,namingProvider,materialAddress}) {
-    const completionDate=dateValue(at),owner=String(d.owner??'').trim();
+  function compactDeliveryTarget(store,d,config,completionDate=dateValue(d.completionDate)||dateValue(now())) {
+    const materials=store.materials.filter(item=>item.demandId===d.id&&!item.deletedAt);
+    const material=materials.length>1?materials.find(item=>item.id===d.executionMaterialId):materials[0];
+    const digits=versionDigits(d.version);
+    const preferredVersion=digits&&digits.length<demandVersionMaxLength?'V'+digits:defaultDemandVersion;
+    return {demandId:d.id,materialId:material?.id,preferredVersion,version:preferredVersion,
+      manual:d.versionMode==='manual'||(!d.versionMode&&preferredVersion!==defaultDemandVersion),
+      nameFor:version=>config.naming(d,{owner:d.owner,completionDate,version}).name};
+  }
+  function completeDemandOnSubmission(store,d,{at,actor,version,namingProvider,materialAddress,useDraftMaterial=false,versionConfig=null}) {
+    const completionDate=(versionConfig&&dateValue(d.completionDate))||dateValue(at),owner=String(d.owner??'').trim();
     const materials=(store.materials||[]).filter(item=>item.demandId===d.id&&!item.deletedAt);
     const material=materials.length>1?materials.find(item=>item.id===d.executionMaterialId):materials[0];
     if(materials.length>1&&!material)throw new Error('该需求存在多份历史素材，请先核对素材关联。');
-    const manual=Boolean(material&&d.executionUrlMode==='manual');
-    const address=manual?material.url:materialAddress?.(d,completionDate)
+    if(versionConfig){
+      const target=compactDeliveryTarget(store,d,versionConfig,completionDate);
+      const planned=planMaterialVersions(materialVersionEntries(store,versionConfig),[target])[0];
+      try{
+        if(planned.error)throw new Error(planned.error);
+        version=validateDemandVersion(planned.version,true);
+      }catch(error){throw Object.assign(error,{field:'version'});}
+    }
+    const draft = d.draftMaterial;
+    const media = (draft || useDraftMaterial && d.demandType === 'ad-team') ? normalizeDeliveryMedia(draft?.media) : undefined;
+    const usePostUrl=Boolean(versionConfig&&d.demandType===influencerDemandType);
+    const manual=!usePostUrl&&(media ? draft?.urlMode!=='auto' : Boolean(material&&d.executionUrlMode==='manual'));
+    const generate=()=>materialAddress?.(d,completionDate)
       ??generateMaterialAddress({completionDate,producer:owner,businessChannel:d.businessChannel,channelCategory:d.channelCategory,spu:d.spu});
+    const address=usePostUrl?(safeUrl(d.influencerHomepage)?String(d.influencerHomepage).trim():''):
+      manual?(media?draft?.url:material.url):generate();
     const url=isMaterialAddress(address)?String(address).trim():'';
     const naming=namingProvider?.(d,{owner,completionDate,version});
     return writeExecutionDelivery(store,d,{
       status:'已完成',owner,completionDate,version,days:productionDays(d.requestDate,completionDate,true),
-      url,urlMode:manual?'manual':'auto',naming,at,actor,material
+      url,urlMode:manual?'manual':'auto',naming,at,actor,material,media
     });
   }
-  function saveDemandExecution(store,demandId,input,actor='管理员',validOwners=[],namingProvider=null,byType=false) {
+  function saveDemandExecution(store,demandId,input,actor='管理员',validOwners=[],namingProvider=null,byType=false,versionConfig=null) {
     const d=store.demands.find(v=>v.id===demandId);if(!d)throw new Error('需求不存在。');
     const reexecuting=byType&&canReexecuteDemand(store,d);
     if(!canExecuteDemand(d)&&!reexecuting)assertDemandMutable(d);
@@ -386,23 +603,25 @@
     const status=String(input.status||''),completionDate=String(input.completionDate||''),url=String(input.url||'').trim();
     if(!(preserveOwner?executionStatuses:visualProgressStatuses).includes(status))throw new Error('请选择有效的进度状态。');
     if(!preserveOwner)validateProducer(d,owner,validOwners,isDemandFieldRequired({...d,status},'owner'),byType);
-    const version=validateDemandVersion(input.version);
+    const version=validateDemandVersion(input.version,versionConfig?.numericVersions);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(completionDate)||dateValue(completionDate)!==completionDate)throw new Error('请选择有效的完成日期。');
     const hidesRequestDate=byType&&isCompactDemandType(d.demandType);
     const days=productionDays(d.requestDate,completionDate,byType);
     if(!hidesRequestDate&&days===null&&(isDemandFieldRequired(d,'requestDate')||String(d.requestDate??'').trim()))throw new Error('请先在需求基础信息中补充有效的下需日期。');
     if(!hidesRequestDate&&dateValue(d.requestDate)>completionDate)throw new Error('完成日期不能早于下需日期。');
-    if(!url&&!isCompactDemandType(d.demandType))throw new Error('请填写素材URL。');
+    const media = input.media ? normalizeDeliveryMedia(input.media) : undefined;
+    if(!url&&!media&&!isCompactDemandType(d.demandType))throw new Error('请填写素材URL。');
     if(url&&!isMaterialAddress(url))throw new Error('请填写有效的 HTTP/HTTPS 链接或局域网共享路径。');
     const mats=store.materials.filter(m=>m.demandId===demandId&&!m.deletedAt);
     let material;
     if(mats.length>1){material=mats.find(m=>m.id===input.materialId);if(!material)throw new Error('该需求有多份历史素材，请明确选择本次更新的素材记录。');}
     else {material=mats[0];if(input.materialId&&input.materialId!==material?.id)throw new Error('关联素材已变化，请重新打开执行需求。');}
-    if(material||url||status==='已完成')assertMaterialWrite(store,demandId,material?.id||'');
+    if(material||url||media?.files.length||status==='已完成')assertMaterialWrite(store,demandId,material?.id||'');
     // Validate everything before writing so failed execution cannot partially change demand/material.
     const naming=namingProvider?namingProvider(d,{owner,completionDate,version}):null;
+    assertUniqueMaterialName(store,versionConfig,{materialId:material?.id,demandId},naming?.name);
     const at=now(),previous=d.status;
-    material=writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode:input.urlMode,naming,at,actor,material,reexecuting});
+    material=writeExecutionDelivery(store,d,{status,owner,completionDate,version,days,url,urlMode:input.urlMode,naming,at,actor,material,media,reexecuting});
     appendLog(d,reexecuting?'重新执行需求':'执行需求',progressLabel(previous)+' → '+progressLabel(status)+(d.demandType===influencerDemandType?'；帖子编号：':'；制作人：')+owner+'；完成日期：'+completionDate+'；版本：'+version+'；制作周期：'+(days===null?'未计算':days+'天')+(material?'；素材：'+material.id:''),actor);
     return {demand:d,material};
   }
@@ -529,7 +748,9 @@
     if(!existing&&platform===GOOGLE_ADS&&!creatingStandalone)throw new Error('请在「广告命名」页切换至 Google Ads 后手动新增。');
     if(existing&&(normalizeAdvertisingPlatform(existing.platform)||META_ADS)!==platform)throw new Error('已创建的广告命名不能更改投放平台。');
     const landingPage=text('landingPage'),promoter=text('promoter'),adId=text('adId'),remark=text('remark',1500);
-    if(!landingPage)throw new Error('请填写落地页。');
+    if(config.landingPageValues){
+      if(!landingPage||(!config.landingPageValues.includes(landingPage)&&String(existing?.landingPage??'').trim()!==landingPage))throw new Error('请选择落地页选项。');
+    }else if(!landingPage)throw new Error('请填写落地页。');
     if(!promoter||!(config.users||[]).includes(promoter))throw new Error('请选择平台内的推广人。');
     const at=now(),common={...existing,id:existing?.id||uid('ADN'),platform,landingPage,promoter,adId,remark,source:existing?.source||{system:'PLATFORM'},createdBy:existing?.createdBy||actor,createdAt:existing?.createdAt||at,updatedAt:at};
     let record;
@@ -542,7 +763,8 @@
       if(!adAccountId||!account)throw new Error('请选择广告账户。');
       const promoterCode=config.producerInitials?.(promoter)||'';
       const generated=advertisingNameState({...context,adPage,materialSource,landingPage,promoterCode});
-      record={...common,materialId,adPage,materialSource,adName:generated.name||existing?.adName||'',spuSnapshot:context.spu,completionDateSnapshot:dateValue(context.completionDate),materialCategorySnapshot:context.materialCategory,promoterInitialsSnapshot:promoterCode,adAccountId,adAccountName:account.label,namingRuleVersion:'ad-v11'};
+      const adIdSource=input.markManualAdId||adId!==String(existing?.adId??'')?'manual':existing?.adIdSource;
+      record={...common,materialId,adPage,materialSource,adName:generated.name||existing?.adName||'',spuSnapshot:context.spu,completionDateSnapshot:dateValue(context.completionDate),materialCategorySnapshot:context.materialCategory,promoterInitialsSnapshot:promoterCode,adAccountId,adAccountName:account.label,namingRuleVersion:'ad-v11',...(adIdSource&&{adIdSource})};
     }else{
       const standalone=!materialId;
       if(existing&&(existing.materialId||'')!==(materialId||''))throw new Error('不支持修改广告所关联的素材。');
@@ -554,7 +776,7 @@
       const materialUrl=text('materialUrl',2048);
       if(!adCreatedAt)throw new Error('请填写有效的'+(config.googleDateLabel||'广告创建时间')+'。');
       const urlRequired=googleAdRequiresMaterialUrl(materialId,existing?.materialUrl);
-      if((urlRequired||materialUrl)&&!isMaterialAddress(materialUrl))throw new Error('请填写有效的素材URL（HTTP/HTTPS 链接或局域网共享路径）。');
+      if(!config.omitAdvertisingUrl&&(urlRequired||materialUrl)&&!isMaterialAddress(materialUrl))throw new Error('请填写有效的素材URL（HTTP/HTTPS 链接或局域网共享路径）。');
       const account=existing?.adAccountId?advertisingAccount(existing):googleAdvertisingAccount;
       if((creatingStandalone||input.adAccountId)&&input.adAccountId!==account.value)throw new Error('Google Ads 广告账户不可更改。');
       const generatesName=creatingStandalone||existing?.namingRuleVersion===googleAdvertisingNameRuleVersion;
@@ -563,6 +785,7 @@
       const previousCategory=existing?advertisingMaterialCategory(existing,material,demand):'';
       const category=existing&&input.materialCategory===undefined?previousCategory:text('materialCategory');
       const fields={campaignType:text('campaignType'),sublevelType,spu:text('spu'),materialCategory:category,materialVersion:text('materialVersion')};
+      if(config.numericVersions&&fields.materialVersion)fields.materialVersion=validateDemandVersion(fields.materialVersion,true);
       if(generatesName){
         const missing=Object.keys(googleAdvertisingFields).filter(key=>!googleAdFieldValues(fields[key]).length).map(key=>googleAdvertisingFields[key]);
         if(missing.length)throw new Error('请填写：'+missing.join('、'));
@@ -583,7 +806,7 @@
         if(!adName)throw new Error('请填写广告名称。');
       }
       const {spu,materialCategory,...details}=fields;
-      record={...common,...details,materialId:materialId||'',entryMode:standalone?'standalone':'material',adName,adCreatedAt,materialUrl,adAccountId:account.value,adAccountName:account.label,spuSnapshot:spu,materialCategorySnapshot:materialCategory,
+      record={...common,...details,materialId:materialId||'',entryMode:standalone?'standalone':'material',adName,adCreatedAt,...(!config.omitAdvertisingUrl&&{materialUrl}),adAccountId:account.value,adAccountName:account.label,spuSnapshot:spu,materialCategorySnapshot:materialCategory,
         ...(generatesName?{namingRuleVersion:googleAdvertisingNameRuleVersion}:{})};
     }
     if(record.demandId&&!record.legacyDemandId)record.legacyDemandId=record.demandId;
@@ -608,30 +831,48 @@
     if(ids.some(id=>!eligible.has(id)||!canDeleteMaterial(store,store.materials.find(m=>m.id===id))))throw new Error('仅支持批量删除未创建过广告命名的素材，请先取消勾选广告命名数>0的素材');
     const next=clone(store);ids.forEach(id=>deleteMaterial(next,id,actor));store.materials=next.materials;return ids;
   }
+  function attachMaterialFiles(store,materialId,input,actor='管理员') {
+    const row=materialRows(store).find(item=>item.material.id===materialId);
+    if(!row)throw new Error('素材不存在或已删除，请刷新列表后重试。');
+    const material=row.material;
+    if(row.namingCount>0)throw new Error('已有广告命名的素材不支持上传文件。');
+    if(materialUploadExpired(material))throw new Error('已到素材清理时间，不支持上传文件。');
+    if(material.media?.files?.length)throw new Error('素材已存在文件，请刷新后查看。');
+    const media=normalizeDeliveryMedia({...input,mode:'local'});
+    if(!media.files.length)throw new Error('请选择要上传的素材文件。');
+    material.media=withDeliveryFileDates(media,material.media,now());
+    appendLog(material,'上传素材文件','上传 '+media.files.length+' 个文件',actor);
+    return material;
+  }
   function updateMaterialDetails(store,materialId,input,actor='管理员',config={}) {
     const row=materialRows(store).find(item=>item.material.id===materialId);
     if(!row||row.namingCount>0)throw new Error('仅支持编辑广告命名数为0的有效素材，请刷新列表后重试。');
     const {material:m,demand:d}=row;
-    const version=String(input.version??'').trim(),completionDate=String(input.completionDate??''),url=String(input.url??'').trim();
-    if(!version||version.length>200)throw new Error('请填写版本，最多200个字符。');
+    const version=validateDemandVersion(input.version,config.versionConfig?.numericVersions),completionDate=String(input.completionDate??''),url=String(input.url??'').trim();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(completionDate)||dateValue(completionDate)!==completionDate)throw new Error('请选择有效的完成日期。');
     if(!isCompactDemandType(d.demandType)&&dateValue(d.requestDate)>completionDate)throw new Error('完成日期不能早于下需日期。');
-    if(!url&&!isCompactDemandType(d.demandType))throw new Error('请填写素材URL。');
+    const at=now();
+    assertMaterialCanAddFiles(m,input.media);
+    const media = input.media ? withDeliveryFileDates(normalizeDeliveryMedia(input.media),m.media,at) : undefined;
+    if(!url&&!media&&!isCompactDemandType(d.demandType))throw new Error('请填写素材URL。');
     if(url&&!isMaterialAddress(url))throw new Error('请填写有效的 HTTP/HTTPS 链接或局域网共享路径。');
     const previousVersion=materialVersion(m,d),previousDate=dateValue(m.deliveredAt||d.completionDate)||'';
     const changeVersion=version!==previousVersion,changeDate=completionDate!==previousDate,changeUrl=url!==String(m.url||'').trim();
-    if(!changeVersion&&!changeDate&&!changeUrl)return {material:m,demand:d};
+    const changeMedia=Boolean(media&&JSON.stringify(media)!==JSON.stringify(m.media));
+    const naming=config.naming?.(m,d,{version,completionDate});
+    assertUniqueMaterialName(store,config.versionConfig,{materialId,demandId:d.id},naming?.name);
+    if(!changeVersion&&!changeDate&&!changeUrl&&!changeMedia)return {material:m,demand:d};
     const siblings=store.materials.filter(item=>item.demandId===d.id&&!item.deletedAt);
     const primary=siblings.find(item=>item.id===d.executionMaterialId)||(siblings.length===1?siblings[0]:null);
     const syncDemand=primary?.id===materialId||changeUrl;
-    const at=now(),days=productionDays(d.requestDate,completionDate,true);
+    const days=productionDays(d.requestDate,completionDate,true);
     const metadata={version,deliveredAt:completionDate,productionDays:days,url,updatedAt:at};
-    const naming=config.naming?.(m,d,{version,completionDate});
+    if (media) metadata.media = media;
     if(naming?.name&&!naming.missing?.length){
       metadata.name=naming.name;metadata.namingRuleVersion='visual-schedule-v1';
       if(m.name&&m.name!==naming.name&&!m.legacyName)metadata.legacyName=m.name;
     }
-    const detail='素材：'+materialId+(changeVersion?'；版本：'+previousVersion+' → '+version:'')+(changeDate?'；完成日期：'+(previousDate||'空')+' → '+completionDate:'')+(changeUrl?'；素材URL已更新':'');
+    const detail='素材：'+materialId+(changeVersion?'；版本：'+previousVersion+' → '+version:'')+(changeDate?'；完成日期：'+(previousDate||'空')+' → '+completionDate:'')+(changeUrl?'；素材URL已更新':'')+(changeMedia?'；素材文件或来源已更新':'');
     // Preserve the effective values of other historical materials that still inherit demand fields.
     if(syncDemand){
       for(const sibling of siblings){
@@ -654,7 +895,7 @@
   function appendLog(demand, action, detail, actor='管理员') {demand.logs=demand.logs||[];demand.logs.unshift({id:uid('LOG'),at:now(),actor,action,detail});demand.updatedAt=now();}
   function completionIssue(store,demand) {
     if(!currentDemandTypes.some(type=>type.value===demand.demandType))return '请先补充需求类型。';
-    if(!store.materials.some(m=>m.demandId===demand.id&&!m.deletedAt&&(isCompactDemandType(demand.demandType)||isMaterialAddress(m.url))))return '确认完成前，请记录该份素材地址（URL）。';
+    if(!store.materials.some(m=>m.demandId===demand.id&&!m.deletedAt&&(m.media||isCompactDemandType(demand.demandType)||isMaterialAddress(m.url))))return '确认完成前，请记录该份素材地址（URL）。';
     return '';
   }
   function assertCompletion(store,demand) {const issue=completionIssue(store,demand);if(issue)throw new Error(issue);}
@@ -688,7 +929,7 @@
     });
   }
   // Old parent IDs remain audit data only. Material IDs are the sole active ad relation.
-  const materialBusinessFields=['spu','materialCategory','expression','mainSellingPoint','secondarySellingPoint','scene','materialType'];
+  const materialBusinessFields=['spu','materialCategory','expression','mainSellingPoint','secondarySellingPoint','scene','materialType','influencerAccount'];
   function normalizeAdvertisingRelations(store) {
     let changed=false;
     store.materials.forEach(material=>{const demand=store.demands.find(d=>d.id===material.demandId);if(!demand)return;materialBusinessFields.forEach(key=>{if(!Object.hasOwn(material,key)&&Object.hasOwn(demand,key)){material[key]=clone(demand[key]);changed=true;}});});
@@ -772,10 +1013,29 @@
     if(preference?.version!==1||preference.kind!=='advertising'||preference.userId!==userId||!preference.filters||typeof preference.filters!=='object'||Array.isArray(preference.filters))throw new Error('已保存的广告筛选条件无法读取，请重新设置并保存。');
     return validateAdvertisingFilters(preference.filters,multiple);
   }
-  function materialRows(store) {
+  function materialRows(store, {countAds=false}={}) {
     const namingCounts=new Map();
-    advertisingRows(store).forEach(row=>{if(row.material)namingCounts.set(row.material.id,(namingCounts.get(row.material.id)||0)+1);});
-    return store.materials.flatMap(material=>{const demand=store.demands.find(d=>d.id===material.demandId);return !material.deletedAt&&demand&&!demand.deletedAt&&demand.status==='已完成'?[{material,demand,namingCount:namingCounts.get(material.id)||0}]:[];});
+    const adIdsByMaterial=new Map();
+    for(const {material,naming} of advertisingRows(store)){
+      if(!material)continue;
+      namingCounts.set(material.id,(namingCounts.get(material.id)||0)+1);
+      if(!countAds)continue;
+      const adId=String(naming.adId??'').trim();
+      if(!adId)continue;
+      const platform=normalizeAdvertisingPlatform(naming.platform)||META_ADS;
+      if(!adIdsByMaterial.has(material.id))adIdsByMaterial.set(material.id,{[META_ADS]:new Set(),[GOOGLE_ADS]:new Set()});
+      adIdsByMaterial.get(material.id)[platform].add(adId);
+    }
+    return store.materials.flatMap(material=>{
+      const demand=store.demands.find(d=>d.id===material.demandId);
+      if(material.deletedAt||!demand||demand.deletedAt||demand.status!=='已完成')return [];
+      const row={material,demand,namingCount:namingCounts.get(material.id)||0};
+      if(countAds){
+        const ids=adIdsByMaterial.get(material.id);
+        row.adCounts={[META_ADS]:ids?.[META_ADS].size||0,[GOOGLE_ADS]:ids?.[GOOGLE_ADS].size||0};
+      }
+      return [row];
+    });
   }
   function namingsForDemand(store,id) {return advertisingRows(store).filter(row=>row.material?.demandId===id).map(row=>row.naming);}
   function changeStatus(store,id,next,note='',actor='管理员') {
@@ -854,7 +1114,9 @@
     const batch={id:batchId,at,actor,entity:input.entity,baseId:input.baseId,tableId:input.tableId,fileName:input.fileName||'',total:plans.length,imported,skipped:plans.filter(p=>p.outcome==='skip').length,issues:plans.filter(p=>p.outcome==='issue').map(p=>({line:p.line,sourceRecordId:p.source.recordId,reason:p.reason,rawSnapshot:p.source.rawSnapshot})),mapping:clone(input.mapping)};
     store.batches.unshift(batch);return batch;
   }
-  const api={completeDemandOnSubmission,weeklyPlanSource,defaultDemandVersion,demandVersionMaxLength,validateDemandVersion,currentDemandTypes,draftProgressStatuses,demandProgressStatus,supplementStatus,supportsSupplement,completesOnSubmit,submittedDemandStatus,influencerDemandType,isCompactDemandType,usesDemandPostNumber,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
+  const api={normalizeDeliveryMedia,completeDemandOnSubmission,weeklyPlanSource,defaultDemandVersion,demandVersionMaxLength,validateDemandVersion,currentDemandTypes,draftProgressStatuses,demandProgressStatus,supplementStatus,supportsSupplement,completesOnSubmit,submittedDemandStatus,influencerDemandType,isCompactDemandType,usesDemandPostNumber,influencerAccountToken,demandCreator,demandDimensionFilters,filterValues,executionStatuses,progressLabel,canExecuteDemand,canReexecuteDemand,META_ADS,GOOGLE_ADS,googleAdvertisingFields,googleAdFieldValues,googleAdvertisingMultiFilters,normalizeAdvertisingPlatform,advertisingAccount,googleAdvertisingAccount,advertisingTimestamp,isDemandFieldRequired,advertisingAccounts,createAdvertisingNamings,deleteMaterials,usesPostNumber,postNumberWarning,validateProducer,adTeamDemandFormSections,prepareAdTeamDemandValues,activeMaterialAdvertisements,canDeleteMaterial,deleteMaterial,deleteAdvertisingNaming,deleteAdvertisingNamings,canDeleteDemand,deleteDemand,normalizeAdvertisingRelations,advertisingRecordContext,advertisingFilterDefaults,normalizeAdvertisingFilters,validateAdvertisingFilters,advertisingMatchesFilters,advertisingFilterStorageKey,encodeAdvertisingFilterPreference,decodeAdvertisingFilterPreference,advertisingPlatforms,advertisingNameState,googleAdvertisingNameState,googleAdvertisingNameRuleVersion,googleAdRequiresMaterialUrl,advertisingNamingContext,saveAdvertisingNaming,materialFilterDefaults,normalizeMaterialFilters,validateMaterialFilters,materialMatchesFilters,materialFilterStorageKey,encodeMaterialFilterPreference,decodeMaterialFilterPreference,updateMaterialUrl,assignDemandProducer,materialLinkTarget,isUncPath,isMaterialAddress,generateMaterialAddress,saveDemandExecution,demandDeliverySummary,initialProgressStatus,canonicalProgressStatus,normalizeProgressStore,canModifyDemand,assertDemandMutable,prepareDemandRecord,visualProgressStatuses,legacyStatuses,productionDays,visualExecutionDefaults,saveVisualExecution,demandFilterDefaults,normalizeDemandFilters,validateDemandFilters,demandMatchesFilters,filterStorageKey,encodeFilterPreference,decodeFilterPreference,assertMaterialWrite,demandTypes,completionIssue,assertCompletion,advertisingRows,materialRows,materialVersion,materialCreator,updateMaterialDetails,namingsForDemand,statuses,transitions,now,uid,clone,parseCsv,toCsv,safeUrl,dateValue,sourceKey,appendLog,changeStatus,planImport,applyImport};
+  Object.assign(api,{materialUploadLimitMb,assertMaterialUploadSize,attachMaterialFiles,versionDigits,materialCountFilters,materialVersionEntries,matchingMaterialNames,planMaterialVersions,compactDeliveryTarget,assertUniqueMaterialName,materialCleanupDate,materialUploadExpired,materialCleanupSchedule,materialCleanupWindow,isMaterialCleanupUpcoming,stageMaterialCleanup,
+    normalizePostNumber,activeInfluencerPostNumber,assertUniqueInfluencerPostNumber,assertUniqueInfluencerPostChanges});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else global.VisualDemandRecordsModel=api;
 })(typeof window!=='undefined'?window:globalThis);
 

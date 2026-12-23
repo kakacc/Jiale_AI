@@ -5,7 +5,7 @@
 
   const stages = ['放量','稳定','下滑','新品','暂停'];
   const grades = {A:{copyPercent:80, priority:'P0'}, B:{copyPercent:60, priority:'P1'}};
-  const gradeRulesKey = 'ai-material-weekly-grade-rules-v120';
+  let gradeRulesKey = 'ai-material-weekly-grade-rules-v120';
   const directions = [
     {key:'copy',label:'复刻视频',optionCode:'VideoReplication'},
     {key:'creative',label:'新创意',optionCode:'NewCreative'}
@@ -296,7 +296,7 @@
     return issues;
   }
 
-  window.WeeklyMaterialPlanModel = {stages,grades,gradeLabel,enabledGradeId,coverageDays,creativePercent,readGradeRules,saveGradeRules,directions,defaultSettings,fillFields,addDays,monday,period,emptyRow,calculate,normalizeCell,validate,validDeadline,biStageFor,fillStatus,planDirections,batchEntries,testAllocations,testColumns,testInputs,emptyTestRow,normalizeTestCell,normalizeTestQuantity,normalizeTestMaterialPaste,pasteTestQuantities,duplicateTest,testRatio,validateTest};
+  window.WeeklyMaterialPlanModel = {scopeStorage:scope=>{gradeRulesKey=scope(gradeRulesKey);},stages,grades,gradeLabel,enabledGradeId,coverageDays,creativePercent,readGradeRules,saveGradeRules,directions,defaultSettings,fillFields,addDays,monday,period,emptyRow,calculate,normalizeCell,validate,validDeadline,biStageFor,fillStatus,planDirections,batchEntries,testAllocations,testColumns,testInputs,emptyTestRow,normalizeTestCell,normalizeTestQuantity,normalizeTestMaterialPaste,pasteTestQuantities,duplicateTest,testRatio,validateTest};
 })();
 
 })();

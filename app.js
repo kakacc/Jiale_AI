@@ -6,6 +6,7 @@ window.aiMaterialPrototypeReady = (async () => {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const currentPrototypeVersion = '1.2.0';
+  const nextPrototypeVersion = '1.3.0';
   const testingPrototypeVersion = '1.0.1'; // Keep the existing V1.1.0 URL and storage scope.
   const historicalPrototypeVersion = '1.0.0';
   const managementRoutes = {'#/permission/department':'departments','#/permission/user':'users','#/permission/menu':'menus'};
@@ -13,13 +14,17 @@ window.aiMaterialPrototypeReady = (async () => {
   const requestedPrototypeVersion = new URLSearchParams(location.search).get('version');
   const historicalPrototype = requestedPrototypeVersion === historicalPrototypeVersion
     || (!requestedPrototypeVersion && Object.hasOwn(managementRoutes, location.hash));
-  const prototypeVersion = historicalPrototype ? historicalPrototypeVersion
-    : [testingPrototypeVersion, '1.1.0'].includes(requestedPrototypeVersion) ? testingPrototypeVersion : currentPrototypeVersion;
-  const splitDemandNavigation = prototypeVersion === currentPrototypeVersion;
+  let prototypeVersion = currentPrototypeVersion;
+  if (historicalPrototype) prototypeVersion = historicalPrototypeVersion;
+  else if ([testingPrototypeVersion, '1.1.0'].includes(requestedPrototypeVersion)) prototypeVersion = testingPrototypeVersion;
+  else if (requestedPrototypeVersion === nextPrototypeVersion) prototypeVersion = nextPrototypeVersion;
+  const previewToolsDisabled = prototypeVersion === nextPrototypeVersion;
+  const splitDemandNavigation = prototypeVersion === currentPrototypeVersion || previewToolsDisabled;
   const annotationExport = document.documentElement.hasAttribute('data-annotation-export');
-  const useAnnotationPreview = splitDemandNavigation && (annotationExport || typeof window.startPrototypeAnnotationPreview === 'function');
-  if (useAnnotationPreview) {
-    document.body.classList.add('annotation-preview');
+  const useAnnotationPreview = prototypeVersion === currentPrototypeVersion
+    && (annotationExport || typeof window.startPrototypeAnnotationPreview === 'function');
+  if (previewToolsDisabled || useAnnotationPreview) {
+    document.body.classList.add(previewToolsDisabled ? 'prototype-without-preview-tools' : 'annotation-preview');
     $('.prototype-control-deck').setAttribute('aria-label', '切换原型版本');
     $$('[data-prototype-mode]').forEach(button => { button.disabled = true; });
   }
@@ -29,10 +34,12 @@ window.aiMaterialPrototypeReady = (async () => {
   function prototypeDemandStorageKey(legacyKey, scope = '') {
     const suffix = scope ? `:${scope}` : '';
     if (historicalPrototype) return legacyKey + suffix;
-    const key = `${legacyKey}:${prototypeVersion}${suffix}`;
+    const storageVersion = prototypeVersion;
+    const key = `${legacyKey}:${storageVersion}${suffix}`;
     try {
       if (localStorage.getItem(key) === null) {
-        const previous = (splitDemandNavigation ? localStorage.getItem(`${legacyKey}:${testingPrototypeVersion}${suffix}`) : null)
+        const previous = (previewToolsDisabled ? localStorage.getItem(`${legacyKey}:${currentPrototypeVersion}${suffix}`) : null)
+          ?? (splitDemandNavigation ? localStorage.getItem(`${legacyKey}:${testingPrototypeVersion}${suffix}`) : null)
           ?? localStorage.getItem(legacyKey + suffix);
         if (previous !== null) localStorage.setItem(key, previous);
       }
@@ -229,6 +236,7 @@ window.aiMaterialPrototypeReady = (async () => {
   let userManager = null;
   let menuManager = null;
   let visualDemandRecordsManager = null;
+  let wecom = null;
   let weeklyMaterialPlan = null;
   const nodeMap = {
     clean: { name:'商品重塑', tokens:1200, desc:'样板图/人台图生成高端3D透明底图', model:'GPT Image 2', suffix:'清理结果' },
@@ -793,14 +801,14 @@ window.aiMaterialPrototypeReady = (async () => {
   const demandOptionFieldLabels = {
     businessChannel:'业务渠道', channelCategory:'渠道归类', productLevel:'产品级别', demandSource:'需求来源', materialType:'素材格式', expression:'表达方式', mainSellingPoint:'主卖点', secondarySellingPoint:'辅助卖点', scene:'场景', bodyType:'模特体型', priority:'优先级', materialCategory:'素材类型', adPage:'投放主页', adMaterialSource:'素材来源', campaignType:'广告系列类型', sublevelType:'子层级类型',
     ...Object.fromEntries(demandOptionTypeTabs.map(({value}) => [expressionFieldsByDemandType[value],'表达方式'])),
-    ...(splitDemandNavigation ? {demandDirection:'需求方向'} : {})
+    ...(splitDemandNavigation ? {demandDirection:'需求方向',landingPage:'落地页'} : {})
   };
   const demandOptionModules = [
     {key:'shared', label:'公共', fields:historicalPrototype ? ['materialCategory'] : ['materialCategory',...commonDemandOptionFields]},
     {key:'demand', label:'视觉需求', fields:historicalPrototype
       ? [...commonDemandOptionFields.slice(0,5),'expression',...commonDemandOptionFields.slice(5)]
       : demandOptionTypeTabs.flatMap(({value}) => demandOptionFieldsForType(value))},
-    {key:'advertising', label:'广告命名', fields:['adPage','adMaterialSource','campaignType','sublevelType']}
+    {key:'advertising', label:'广告命名', fields:['adPage','adMaterialSource','campaignType','sublevelType',...(prototypeVersion===nextPrototypeVersion?['landingPage']:[])]}
   ];
   const demandOptionIdentityOverrides = {
     'businessChannel:其它':{ id:'OTHER', label:'其它' },
@@ -917,6 +925,7 @@ window.aiMaterialPrototypeReady = (async () => {
   let creationStage = 1;
   let toastTimer;
   let dialogAction = null;
+  let dialogCancelAction = null;
   let runState = null;
   let activePreviewVersion = null;
   let activePreviewKind = 'material';
@@ -1276,9 +1285,10 @@ window.aiMaterialPrototypeReady = (async () => {
     '[class$="-grid"]','[class$="-toolbar"]','[class$="-actions"]'
   ].join(',');
 
-  function toast(message, type = 'success') {
+  function toast(message, type = 'success', duration = 2400) {
     const box = $('#toast'); box.textContent = message; box.className = `toast show ${type}`;
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => box.className = 'toast', 2400);
+    box.scrollTop = 0;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => box.className = 'toast', duration);
   }
   function normalizeNodeMediaType(nodeKey, mediaType) { return nodeKey === 'clean' ? '图片' : (mediaType || defaultConfigs[nodeKey]?.mediaType || '图片'); }
   function getNodeMediaType(nodeKey) {
@@ -2557,7 +2567,7 @@ window.aiMaterialPrototypeReady = (async () => {
     syncBusinessDialogHorizontalScroll();
   }
   function setPrototypeMode(mode) {
-    if (useAnnotationPreview) mode = 'experience';
+    if (useAnnotationPreview || previewToolsDisabled) mode = 'experience';
     if (!['experience','compare'].includes(mode)) mode = 'experience';
     if (designMode && mode !== 'copy') {
       commitSelectedEditableValue();
@@ -2889,9 +2899,25 @@ window.aiMaterialPrototypeReady = (async () => {
     renderTokenDetails();
   }
 
-  function showView(name) {
+  function confirmWecomNavigation(navigate) {
+    if (!wecom?.hasChanges()) return navigate();
+    openDialog('未保存内容', '', '<p>当前页签有未保存内容，是否保存</p>', '保存', () => {
+      const saved = wecom.save();
+      closeDialog();
+      if (saved) navigate();
+    }, 'business', () => {
+      wecom.discard();
+      closeDialog();
+      navigate();
+    });
+  }
+  function showView(name, edition) {
     if (!historicalPrototype && managementViews.includes(name)) return;
     if (!splitDemandNavigation && currentDemandViews.includes(name)) return;
+    if (activeView === 'materialDemandSettings' && name !== activeView && wecom?.hasChanges()) {
+      return confirmWecomNavigation(() => showView(name, edition));
+    }
+    if (edition) setAiEdition(edition);
     const requestedTaskTab = name === 'usage' ? 'usage' : name === 'tasks' ? 'records' : null;
     const targetView = name === 'usage' ? 'tasks' : name;
     activeView = viewNames[targetView] ? targetView : 'workspace';
@@ -3920,6 +3946,7 @@ window.aiMaterialPrototypeReady = (async () => {
   function applyDemandOptionCatalog() {
     const previous = demandOptionConfig;
     const next = normalizeDemandOptionConfiguration(defaultDemandOptionConfig);
+    if(splitDemandNavigation)next.landingPage=previous.landingPage;
     const renames = Object.fromEntries(Object.keys(demandOptionCatalog).map(field => [field,{...demandOptionCatalogAliases[field]}]));
     Object.keys(demandOptionCatalog).forEach(field => {
       const aliases = renames[field];
@@ -4192,8 +4219,8 @@ window.aiMaterialPrototypeReady = (async () => {
       search?.addEventListener('click', event => event.stopPropagation());
     });
   }
-  function enhanceDemandSearchableSelects(form) {
-    $$('select', form).forEach(select => {
+  function enhanceDemandSearchableSelects(form, {selector='select', fieldLabel='', emptyMessage='暂无选项'} = {}) {
+    $$(selector, form).forEach(select => {
       if (select.dataset.demandSearchReady) return;
       select.dataset.demandSearchReady = 'true';
       const picker = document.createElement('details');
@@ -4203,14 +4230,24 @@ window.aiMaterialPrototypeReady = (async () => {
       select.insertAdjacentHTML('beforebegin', '<summary><span data-demand-search-summary>请选择</span><i>⌄</i></summary>');
       select.insertAdjacentHTML('afterend', '<div class="demand-search-panel"><label class="demand-search-input"><span aria-hidden="true">⌕</span><input type="search" data-demand-search-input placeholder="搜索选项" autocomplete="off"></label><div class="demand-search-options" data-demand-search-options></div></div>');
       const summary = $('[data-demand-search-summary]', picker);
+      const trigger = summary.parentElement;
       const search = $('[data-demand-search-input]', picker);
       const optionList = $('[data-demand-search-options]', picker);
+      if(fieldLabel){
+        select.tabIndex=-1;
+        select.setAttribute('aria-hidden','true');
+        search.placeholder='搜索'+fieldLabel;
+        search.setAttribute('aria-label',search.placeholder);
+      }
       const render = () => {
         const selected = select.selectedOptions[0];
         summary.textContent = selected?.textContent || '请选择';
-        optionList.innerHTML = [...select.options].map(option => `<button type="button" class="demand-search-option${option.value === select.value ? ' selected' : ''}" data-demand-search-value="${escapeHtml(option.value)}" data-demand-search-text="${escapeHtml(`${option.textContent} ${option.value}`.toLowerCase())}" aria-pressed="${option.value === select.value ? 'true' : 'false'}"><span>${escapeHtml(option.textContent)}</span>${option.value === select.value ? '<i>✓</i>' : ''}</button>`).join('');
+        if(fieldLabel)trigger.setAttribute('aria-label',fieldLabel+'：'+summary.textContent);
+        const options=[...select.options].filter(option=>!option.disabled&&(!fieldLabel||option.value));
         const query = search.value.trim().toLowerCase();
-        $$('[data-demand-search-value]', optionList).forEach(option => { option.hidden = !!query && !option.dataset.demandSearchText.includes(query); });
+        const matches=options.filter(option=>`${option.textContent} ${option.value}`.toLowerCase().includes(query));
+        optionList.innerHTML = matches.map(option => `<button type="button" class="demand-search-option${option.value === select.value ? ' selected' : ''}" data-demand-search-value="${escapeHtml(option.value)}" aria-pressed="${option.value === select.value ? 'true' : 'false'}"><span>${escapeHtml(option.textContent)}</span>${option.value === select.value ? '<i aria-hidden="true">✓</i>' : ''}</button>`).join('');
+        if(fieldLabel&&!matches.length)optionList.innerHTML='<p class="demand-search-empty" role="status">'+escapeHtml(query?'暂无匹配选项':emptyMessage)+'</p>';
       };
       select._refreshDemandSearchSelect = render;
       render();
@@ -4229,9 +4266,28 @@ window.aiMaterialPrototypeReady = (async () => {
         render();
         picker.open = false;
         select.dispatchEvent(new Event('change', { bubbles:true }));
+        if(fieldLabel)trigger.focus();
       });
       search.addEventListener('click', event => event.stopPropagation());
-      search.addEventListener('input', render);
+      search.addEventListener('input', event=>{if(fieldLabel)event.stopPropagation();render();});
+      if(!fieldLabel)return;
+      picker.addEventListener('focusout',event=>{if(event.relatedTarget&&!picker.contains(event.relatedTarget))picker.open=false;});
+      picker.addEventListener('keydown',event=>{
+        if(!picker.open)return;
+        if(event.key==='Escape'){
+          event.preventDefault();event.stopPropagation();picker.open=false;trigger.focus();
+          return;
+        }
+        const choices=$$('[data-demand-search-value]',optionList);
+        const index=choices.indexOf(event.target);
+        if(event.key==='Enter'&&event.target===search){
+          event.preventDefault();choices[0]?.focus();return;
+        }
+        if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+        event.preventDefault();
+        const next=event.key==='ArrowDown'?index+1:index<0?choices.length-1:index-1;
+        (choices[next]||search).focus();
+      });
     });
   }
   function bindDemandFormDependencies(existing = null) {
@@ -4354,7 +4410,7 @@ window.aiMaterialPrototypeReady = (async () => {
     const identifierPattern = /^(?=.*[A-Za-z0-9])[A-Za-z0-9-]+$/;
     const validateField = field => {
       const values = workingConfig[field] || [];
-      if (!values.length) return '每个维度至少保留一个选项值';
+      if (!values.length&&field!=='landingPage') return '每个维度至少保留一个选项值';
       const identifiers = new Set();
       const labels = new Set();
       for (const option of values) {
@@ -4437,8 +4493,15 @@ window.aiMaterialPrototypeReady = (async () => {
     };
     const renderItems = () => {
       const values = workingConfig[activeField] || [];
+      const isLandingPage=activeField==='landingPage';
+      const label=isLandingPage?'落地页选项值':'中文显示';
+      const labelLimit=isLandingPage?200:40;
+      const newLabel=$('#newDemandOptionLabel');
+      newLabel.maxLength=labelLimit;
+      newLabel.placeholder=isLandingPage?'输入落地页路径或名称':'中文显示，如 Campaign系列';
+      newLabel.setAttribute('aria-label',label);
       $('#demandOptionActiveLabel').textContent = demandOptionFieldLabels[activeField];
-      $('#demandOptionItems').innerHTML = values.length ? `<div class="demand-option-list"><div class="demand-option-list-head"><span>序号</span><b>英文标识</b><b>中文显示</b><i>操作</i></div>${values.map((option,index) => `<div class="demand-option-item"><span>${index + 1}</span><label><span>英文标识</span><input data-demand-option-identifier-index="${index}" pattern="[A-Za-z0-9-]+" title="仅支持英文字母、数字和连字符" value="${escapeHtml(option.id)}" autocomplete="off" spellcheck="false"></label><label><span>中文显示</span><input data-demand-option-label-index="${index}" value="${escapeHtml(option.label)}" autocomplete="off"></label><button type="button" data-delete-demand-option="${index}" aria-label="删除 ${escapeHtml(option.label)}">删除</button></div>`).join('')}</div>` : '<div class="demand-option-empty">当前维度暂无选项值</div>';
+      $('#demandOptionItems').innerHTML = values.length ? `<div class="demand-option-list"><div class="demand-option-list-head"><span>序号</span><b>英文标识</b><b>${label}</b><i>操作</i></div>${values.map((option,index) => `<div class="demand-option-item"><span>${index + 1}</span><label><span>英文标识</span><input data-demand-option-identifier-index="${index}" pattern="[A-Za-z0-9-]+" title="仅支持英文字母、数字和连字符" value="${escapeHtml(option.id)}" autocomplete="off" spellcheck="false"></label><label><span>${label}</span><input data-demand-option-label-index="${index}" ${isLandingPage?'maxlength="200"':''} value="${escapeHtml(option.label)}" autocomplete="off"></label><button type="button" data-delete-demand-option="${index}" aria-label="删除 ${escapeHtml(option.label)}">删除</button></div>`).join('')}</div>` : '<div class="demand-option-empty">当前维度暂无选项值</div>';
     };
     const renderAll = () => { renderDimensions(); renderItems(); };
     renderAll();
@@ -4500,7 +4563,7 @@ window.aiMaterialPrototypeReady = (async () => {
       }
       const button = event.target.closest('[data-delete-demand-option]'); if (!button) return;
       const index = Number(button.dataset.deleteDemandOption); const option = workingConfig[activeField][index];
-      if ((workingConfig[activeField] || []).length <= 1) { toast('每个维度至少保留一个选项值', 'warning'); return; }
+      if ((workingConfig[activeField] || []).length <= 1&&activeField!=='landingPage') { toast('每个维度至少保留一个选项值', 'warning'); return; }
       workingConfig[activeField].splice(index,1); if (workingConfig.scopes?.[activeField]) delete workingConfig.scopes[activeField][option.id]; renderAll();
     });
   }
@@ -4514,8 +4577,9 @@ window.aiMaterialPrototypeReady = (async () => {
   function materialSettingsSections() {
     const allowed=code=>currentUserContext.isOrgAdmin||currentUserContext.permissions?.includes(code);
     return [
-      {key:'dimensions',label:'配置维度选项值',allowed:allowed('demand:config:manage'),mount:mountDemandOptionManager},
-      {key:'rules',label:'规则',allowed:allowed('weekly-plan:manage'),mount:mountMaterialRules}
+      {key:'dimensions',label:'维度值',allowed:allowed('demand:config:manage'),mount:mountDemandOptionManager},
+      {key:'rules',label:'规则',allowed:allowed('weekly-plan:manage'),mount:mountMaterialRules},
+      {key:'wecom',label:'企业微信触达',allowed:wecom&&allowed('demand:config:manage'),mount:wecom?.mount}
     ].filter(section=>section.allowed);
   }
   function renderMaterialDemandSettings() {
@@ -4539,11 +4603,17 @@ window.aiMaterialPrototypeReady = (async () => {
       }
     }
     buttons.forEach((button,index)=>{
-      button.addEventListener('click',()=>select(button.dataset.materialSettingsTab));
+      button.addEventListener('click',()=>{
+        const key=button.dataset.materialSettingsTab;
+        const activate=()=>{select(key);button.focus();};
+        if(key!=='wecom'&&$('#material-settings-tab-wecom',root)?.getAttribute('aria-selected')==='true')
+          confirmWecomNavigation(activate);
+        else activate();
+      });
       button.addEventListener('keydown',event=>{
         const next={ArrowLeft:(index+buttons.length-1)%buttons.length,ArrowRight:(index+1)%buttons.length,Home:0,End:buttons.length-1}[event.key];
         if(next===undefined)return;
-        event.preventDefault();buttons[next].click();buttons[next].focus();
+        event.preventDefault();buttons[next].click();
       });
     });
     select(sections[0].key);
@@ -4982,7 +5052,7 @@ window.aiMaterialPrototypeReady = (async () => {
       return group.map(([value,label]) => value ? escapeHtml(value) : `<span class="naming-preview-missing">[缺失${escapeHtml(label)}]</span>`).join(separator);
     }).join('_');
   }
-  function assetNamingState(row, {producerLabel = '制作人', dateLabel = '入库时间', requireProductionInfo = false, demandType} = {}) {
+  function assetNamingState(row, {producerLabel = '制作人', dateLabel = '入库时间', requireProductionInfo = false, demandType, includeInfluencerAccount = false} = {}) {
     const metadata = row?.[8] || {};
     const missing = [];
     const requiredToken = (value, label) => {
@@ -4997,13 +5067,15 @@ window.aiMaterialPrototypeReady = (async () => {
     const validDate = !requireProductionInfo || window.VisualDemandRecordsModel.dateValue(dateInput);
     const date = validDate ? String(dateInput).match(/(\d{4})-(\d{1,2})-(\d{1,2})/) : null;
     const yyyymmdd = date ? `${date[1]}${date[2].padStart(2,'0')}${date[3].padStart(2,'0')}` : '';
+    const productionGroup = [[producer,producerLabel],[yyyymmdd,dateLabel]];
+    if (includeInfluencerAccount) productionGroup.unshift(requiredToken(window.VisualDemandRecordsModel.influencerAccountToken(metadata.influencerAccount),'红人账号'));
     const previewGroups = [
       [requiredToken(metadata.spu, 'SPU')],
       [stableToken('materialType', row?.[2] === '视频' ? 'VID' : row?.[2] === '图片' ? 'IMG' : row?.[2], '素材格式')],
       [stableToken('expression', metadata.expression, '表达方式')],
       [[sellingPoint,'主卖点',assetNamingToken(assetNoneOptionValue('mainSellingPoint'))]],
       [stableToken('scene', metadata.scene, '场景')],
-      [[producer,producerLabel],[yyyymmdd,dateLabel]],
+      productionGroup,
       [requiredToken(metadata.version, '版本')],
       [stableToken('materialCategory', metadata.materialCategory, '素材类型')]
     ];
@@ -5845,7 +5917,7 @@ window.aiMaterialPrototypeReady = (async () => {
   function openPrototypeDialog(title, subtitle, body, confirmText = '确定', action = null) {
     openDialog(title, subtitle, body, confirmText, action, 'prototype');
   }
-  function openDialog(title, subtitle, body, confirmText = '确定', action = null, layer = 'business') {
+  function openDialog(title, subtitle, body, confirmText = '确定', action = null, layer = 'business', cancelAction = null) {
     clearDialogSpecTargets($('#mainDialog'));
     const dialogBody = $('#dialogBody');
     dialogBody.onclick = null;
@@ -5866,6 +5938,8 @@ window.aiMaterialPrototypeReady = (async () => {
     $('#mainDialog').classList.toggle('detail-dialog', isDetailDialog);
     $('.dialog-foot').hidden = false;
     $('.dialog-cancel').hidden = isDetailDialog && confirmText === '关闭'; $('.dialog-close').hidden = false; dialogAction = action;
+    dialogCancelAction = cancelAction;
+    $('.dialog-foot > span').textContent = cancelAction ? 'Esc 关闭' : 'Esc 取消';
     const prototypeLayerDialog = layer === 'prototype';
     $('#mainDialog').classList.toggle('prototype-layer-dialog', prototypeLayerDialog);
     if (prototypeLayerDialog) delete $('#mainDialog').dataset.businessDialogKey;
@@ -5917,6 +5991,7 @@ window.aiMaterialPrototypeReady = (async () => {
     if ($('#mainDialog').open) $('#mainDialog').close();
     $('#mainDialog').classList.remove('prototype-layer-dialog');
     dialogAction = null;
+    dialogCancelAction = null;
     syncDialogBackdrop();
   }
 
@@ -5964,7 +6039,10 @@ window.aiMaterialPrototypeReady = (async () => {
       content.append(note);
     }
     $('#mediaPreviewCaption').textContent = `${trigger.dataset.previewSource ? `${trigger.dataset.previewSource} · ` : ''}${name}`;
-    if (!dialog.open) dialog.show();
+    if (!dialog.open) {
+      if (trigger.hasAttribute('data-delivery-preview') && trigger.closest('dialog:modal')) dialog.showModal();
+      else dialog.show();
+    }
     syncDialogBackdrop();
     scheduleEditableRefresh();
   }
@@ -6818,8 +6896,7 @@ window.aiMaterialPrototypeReady = (async () => {
   $$('.sub-nav[data-view]').forEach(button => button.addEventListener('click', () => {
     if (splitDemandNavigation && activeView === 'demandRecords' && visualDemandRecordsManager?.finishEditing() === false) return;
     const edition = button.closest('[data-ai-edition]')?.dataset.aiEdition;
-    if (edition) setAiEdition(edition);
-    showView(button.dataset.view);
+    showView(button.dataset.view, edition);
   }));
   $$('[data-go]').forEach(button => button.addEventListener('click', () => {
     showView(button.dataset.go);
@@ -7261,6 +7338,7 @@ window.aiMaterialPrototypeReady = (async () => {
   });
   $('#refreshPage').addEventListener('click', () => { showView(activeView === 'tasks' && activeTaskRecordTab === 'usage' ? 'usage' : activeView); toast('页面数据已刷新'); });
   $('#prototypeInfo').addEventListener('click', () => {
+    if (previewToolsDisabled) return;
     if (useAnnotationPreview) {
       openDialog('原型使用说明', '页面标注', '<div class="progress-list"><p>使用右侧标注目录切换页面并查看注记，可在标注设置中调整显示方式。</p></div>', '我知道了', closeDialog);
       return;
@@ -7386,7 +7464,15 @@ window.aiMaterialPrototypeReady = (async () => {
     updateNodeEstimate(); markDirty();
   });
 
-  $('#mainDialog').addEventListener('close', () => { dialogAction = null; $('.dialog-cancel').textContent = '取消'; syncDialogBackdrop(); scheduleEditableRefresh(); }); $('#mainDialog .dialog-close').addEventListener('click', closeDialog); $('.dialog-cancel').addEventListener('click', closeDialog); $('#dialogConfirm').addEventListener('click', () => { enforceBusinessTextStorageLimits($('#mainDialog')); dialogAction ? dialogAction() : closeDialog(); });
+  $('#mainDialog').addEventListener('close', () => {
+    dialogAction = null;
+    dialogCancelAction = null;
+    $('.dialog-cancel').textContent = '取消';
+    syncDialogBackdrop();
+    scheduleEditableRefresh();
+  });
+  $('#mainDialog .dialog-close').addEventListener('click', closeDialog);
+  $('.dialog-cancel').addEventListener('click', () => (dialogCancelAction || closeDialog)()); $('#dialogConfirm').addEventListener('click', () => { enforceBusinessTextStorageLimits($('#mainDialog')); dialogAction ? dialogAction() : closeDialog(); });
   $('#mainDialog').addEventListener('wheel', forwardDialogHorizontalWheel, { passive:false });
   $('#mediaPreviewDialog').addEventListener('wheel', forwardDialogHorizontalWheel, { passive:false });
   $('#businessDialogBackdrop').addEventListener('click', () => { if ($('#mediaPreviewDialog').open) closeMediaPreview(); else closeDialog(); });
@@ -7723,13 +7809,17 @@ window.aiMaterialPrototypeReady = (async () => {
       spu:demand.spu, expression:demand.expression, mainSellingPoint:demand.mainSellingPoint,
       scene:demand.scene, materialCategory:demand.materialCategory,
       producer, producerToken:usesPostNumber ? assetNamingToken(producer) : undefined, completedAt:completionDate,
+      influencerAccount:demand.influencerAccount,
       version:execution.version ?? demand.version ?? 'V1'
     }];
-    return assetNamingState(row,{producerLabel:usesPostNumber?'帖子编号':'制作人',dateLabel:'完成日期',requireProductionInfo:true,demandType:demand.demandType});
+    const includeInfluencerAccount=prototypeVersion===nextPrototypeVersion&&demand.demandType===window.VisualDemandRecordsModel.influencerDemandType;
+    return assetNamingState(row,{producerLabel:usesPostNumber?'帖子编号':'制作人',dateLabel:'完成日期',requireProductionInfo:true,demandType:demand.demandType,includeInfluencerAccount});
   }
   const openDemandRecordTab = splitDemandNavigation
     ? tab => showView(Object.keys(demandRecordTabs).find(view => demandRecordTabs[view] === tab)) : null;
-  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab,openWeeklyPlan:(planId,rowId)=>weeklyMaterialPlan?.openLinkedRow(planId,rowId,()=>showView('weeklyMaterialPlan'))});
+  wecom = prototypeVersion===nextPrototypeVersion
+    ? window.VisualDemandWecom.create({toast,escapeHtml,users:platformUserDirectory}) : null;
+  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,materialUpload:prototypeVersion===nextPrototypeVersion,copyQuantity:prototypeVersion===nextPrototypeVersion,searchableLandingPage:prototypeVersion===nextPrototypeVersion,metaAdIdBackfill:prototypeVersion===nextPrototypeVersion,influencerAccountNaming:prototypeVersion===nextPrototypeVersion,partnershipPostImport:prototypeVersion===nextPrototypeVersion,compactDemandBulkDelete:prototypeVersion===nextPrototypeVersion,materialAdCounts:prototypeVersion===nextPrototypeVersion,uniqueInfluencerPostNumber:prototypeVersion===nextPrototypeVersion,visualDemandFileImport:prototypeVersion===nextPrototypeVersion,visualDemandColumnLayout:prototypeVersion===nextPrototypeVersion,visualDemandReferenceCards:prototypeVersion===nextPrototypeVersion,visualDemandTableTools:prototypeVersion===nextPrototypeVersion,materialVersionIncrement:prototypeVersion===nextPrototypeVersion,visualDemandTypedBatch:prototypeVersion===nextPrototypeVersion,materialTableUpdates:prototypeVersion===nextPrototypeVersion,fetchLandingPageOptions:()=>window.aiMaterialApi?.listLandingPages?.()??demandOptionsFor('landingPage','',undefined),compactDeliveryEditing:prototypeVersion===nextPrototypeVersion,wecom,enhanceDemandSearchableSelects,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab,openWeeklyPlan:(planId,rowId)=>weeklyMaterialPlan?.openLinkedRow(planId,rowId,()=>showView('weeklyMaterialPlan'))});
   const mainMenuTitle = $('[data-editor-record-key="ai-main-menu-title-v1"]');
   mainMenuTitle.textContent = aiEditionLabel('main');
   if (splitDemandNavigation) mainMenuTitle.dataset.editorRecordKey = 'material-demands-menu-title-v120';
@@ -7737,12 +7827,14 @@ window.aiMaterialPrototypeReady = (async () => {
     if (currentDemandViews.includes(button.dataset.view)) button.hidden = !splitDemandNavigation;
     if (button.dataset.view === 'materialDemandSettings' && splitDemandNavigation) button.hidden = !materialSettingsSections().length;
   });
+  if (previewToolsDisabled) window.WeeklyMaterialPlanModel.scopeStorage?.(prototypeDemandStorageKey);
   if (splitDemandNavigation) {
     const legacyOptionButton=$('#manageDemandOptions');
     if(legacyOptionButton)legacyOptionButton.hidden=true;
     weeklyMaterialPlan = window.createWeeklyMaterialPlan({
       openDialog, closeDialog, toast, escapeHtml,
       currentUser:currentUserContext, visualDemands:visualDemandRecordsManager,
+      scopeStorage:previewToolsDisabled?prototypeDemandStorageKey:undefined,
       testMaterialOptions:()=>demandOptionsFor('materialCategory'),
       resolveTestMaterial:id=>currentDemandOption('materialCategory',id)
     });
@@ -7762,13 +7854,15 @@ window.aiMaterialPrototypeReady = (async () => {
     const nextVersion = versionSelect.value;
     if (nextVersion === prototypeVersion) return;
     versionSelect.value = prototypeVersion;
-    commitSpecEditor();
-    if (prototypeMode === 'spec' && specDirty && !saveSpecs(true)) return;
-    const url = new URL(location.href);
-    if (nextVersion === currentPrototypeVersion) url.searchParams.delete('version');
-    else url.searchParams.set('version', nextVersion);
-    url.hash = '';
-    location.assign(url.href);
+    confirmWecomNavigation(() => {
+      commitSpecEditor();
+      if (prototypeMode === 'spec' && specDirty && !saveSpecs(true)) return;
+      const url = new URL(location.href);
+      if (nextVersion === currentPrototypeVersion) url.searchParams.delete('version');
+      else url.searchParams.set('version', nextVersion);
+      url.hash = '';
+      location.assign(url.href);
+    });
   });
   observeBusinessTextLimits(); restoreDraft(); setAiEdition('main'); setCreationStage(1); renderWorkbench(); renderVisualDemands(); renderTasks(); renderAssets(); renderPrototypeLibrary(); renderTemplates(); renderTokenDetails(); updateNodeSummary(); updateVisualDemandSourceBanner(); $('#nameCount').textContent = $('#taskName').value.length.toLocaleString('zh-CN'); applyDesignState(); setPrototypeMode('experience'); observeDynamicDesignContent(); updateDesignSaveState(); updateSpecSaveState();
   const openManagementRoute = () => {

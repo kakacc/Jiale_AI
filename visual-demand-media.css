@@ -1,0 +1,65 @@
+.vd-material-input { min-width: 0; display: grid; gap: 12px; }
+.vd-material-input [hidden], .vd-media-readonly [hidden], .vd-media-thumbnail [hidden] { display: none !important; }
+.vd-material-url-no-label .vd-address-field > label,
+[data-material-input-only] .vd-address-field > .vd-address-actions,
+.vd-material-url-no-label [data-material-address-state] { display: none; }
+.vd-rule-label { display: inline-flex; align-items: center; gap: 3px; }
+.vd-url-rule-action { display: inline-flex; align-items: center; gap: 3px; }
+.vd-rule-tooltip.vg-help-tooltip { position: fixed; inset: auto; margin: 0; z-index: 1200; box-sizing: border-box; width: min(490px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 16px; border: 1px solid #dfe5ef; border-radius: 9px; background: #fff; color: #475569; box-shadow: 0 8px 30px #23345326; font-family: inherit; font-size: 12px; line-height: 1.6; text-align: left; pointer-events: none; }
+.vd-rule-tooltip.vg-help-tooltip > strong { display: block; margin: 0 0 8px; font-size: 14px; font-weight: 650; color: #25354b; }
+.vd-rule-tooltip > p { margin: 8px 0 0; }
+.vd-rule-formula + .vd-rule-formula { margin-top: 8px; }
+.vd-rule-formula > b { display: block; margin-bottom: 3px; color: #344054; font-weight: 600; }
+.vd-rule-formula code { display: block; padding: 8px 10px; border: 1px solid #e4ebf7; border-radius: 6px; background: #f3f7fe; color: #244877; font: 12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; white-space: normal; overflow-wrap: anywhere; }
+.vd-rule-tooltip dl { margin: 8px 0 0; }
+.vd-rule-tooltip dl > div { display: grid; grid-template-columns: 78px minmax(0,1fr); gap: 8px; }
+.vd-rule-tooltip dl > div + div { margin-top: 3px; }
+.vd-rule-tooltip dt { color: #344054; font-weight: 600; }
+.vd-rule-tooltip dd { margin: 0; }
+.detail-field.vd-media-file-section { grid-template-columns: minmax(0,1fr); gap: 8px; }
+.vd-media-file-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vd-media-file-heading > span { color: #808895; font-size: 12px; }
+.vd-media-file-heading .vd-media-package-button { margin-left: auto; }
+.vd-media-package-button:disabled { cursor: default; color: #8b95a5; }
+.vd-material-label { font-weight: 600; color: #303133; }
+.vd-media-modes { display: flex; flex-wrap: wrap; gap: 12px; }
+.vd-media-modes button { min-width: 132px; padding: 8px 14px; border: 1px solid #dcdfe6; border-radius: 8px; background: #fff; color: #303133; cursor: pointer; }
+.vd-media-modes button span { margin-right: 7px; }
+.vd-media-modes button[aria-pressed="true"] { color: #2563eb; border-color: #2563eb; background: #eff6ff; }
+.vd-media-source-hint { color: #606b7c; margin-top: -6px; }
+.vd-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.vd-media-drop, .vd-media-card-image { aspect-ratio: 1.75; position: relative; width: 100%; border-radius: 8px; }
+.vd-media-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 98px; border: 1px dashed #a9b5c9; background: #f6f8fc; color: #475569; cursor: pointer; }
+.vd-media-drop:only-child { grid-column: 1 / -1; aspect-ratio: auto; }
+.vd-media-drop:hover, .vd-media-drop.is-dragover { border-color: #2563eb; background: #eff6ff; }
+.vd-media-drop > span { font-size: 32px; line-height: 1; color: #2563eb; }
+.vd-media-drop > small, .vd-media-hint { color: #606b7c; }
+.vd-media-hint { display: block; margin-top: 8px; }
+.vd-media-card { min-width: 0; }
+.vd-media-card-image { overflow: hidden; }
+.vd-media-preview { position: relative; width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; padding: 0; border: 0; background: #e9eff7; color: #53637b; cursor: pointer; }
+.vd-media-preview:disabled { cursor: default; }
+.vd-media-preview.vd-media-cleaned { background: #f1f4f8; color: #66758a; cursor: default; font-size: 12px; }
+.vd-media-preview:is(:focus-visible), .vd-media-card-image button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.vd-media-preview :is(img,video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vd-media-preview img:not([src]), .vd-media-preview video:not([src]) { display: none; }
+.vd-media-play { position: relative; width: 34px; height: 34px; display: grid; place-items: center; color: white; background: #182235c4; border: 1px solid #ffffffb3; border-radius: 50%; }
+.vd-media-duration, .vd-media-cover { position: absolute; pointer-events: none; border-radius: 4px; padding: 1px 5px; color: #fff; font-size: 11px; }
+.vd-media-duration { bottom: 5px; right: 5px; background: #182235d9; }
+.vd-media-cover { top: 5px; left: 5px; background: #2563eb; }
+.vd-media-remove, .vd-media-set-cover { position: absolute; background: #fffc; border: 0; color: #243145; border-radius: 20px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.vd-media-remove { top: 5px; right: 5px; width: 24px; height: 24px; padding: 0; font-size: 17px; line-height: 1; }
+.vd-media-set-cover { bottom: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; }
+.vd-media-set-cover:hover, .vd-media-remove:hover { background: #fff; color: #2563eb; }
+.vd-media-file-caption { display: flex; justify-content: center; gap: 6px; padding-top: 4px; font-size: 12px; }
+.vd-media-file-caption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-media-file-caption a { flex: none; }
+.vd-media-thumbnail { display: inline-grid; place-items: center; width: 72px; height: 43px; border-radius: 5px; overflow: hidden; vertical-align: middle; }
+.vd-media-thumbnail .vd-media-play { width: 23px; height: 23px; font-size: 10px; }
+.vd-media-thumbnail .vd-media-duration { display: none; }
+.vd-media-placeholder-tile { align-content: center; background: #f1f4f8; color: #66758a; line-height: 1.15; }
+.vd-media-placeholder-tile small { font-size: 10px; }
+.vd-media-feedback { font-size: 12px; color: #475569; }
+.vd-media-feedback.is-error, .vd-media-unavailable { color: #a33631; }
+.vd-media-retry { justify-self: start; }
+.vg-drawer-content > .vd-material-input { margin-top: 18px; }

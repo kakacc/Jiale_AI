@@ -4,7 +4,7 @@
   'use strict';
 
   const model = window.WeeklyMaterialPlanModel;
-  const storageKey = 'ai-material-weekly-submissions-v120';
+  const submissionsKey = 'ai-material-weekly-submissions-v120';
   const qty = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
   const tabs = new Map([['spu','SPU分级'],['test','新客测试']]);
   const display = value=>value==null?'—':qty.format(value);
@@ -69,7 +69,8 @@
     render();
   };
 
-  window.createWeeklyMaterialPlan = function ({openDialog,closeDialog,toast,escapeHtml:h,currentUser,visualDemands,testMaterialOptions,resolveTestMaterial}) {
+  window.createWeeklyMaterialPlan = function ({openDialog,closeDialog,toast,escapeHtml:h,currentUser,visualDemands,testMaterialOptions,resolveTestMaterial,scopeStorage=key=>key}) {
+    const storageKey=scopeStorage(submissionsKey);
     const root = document.getElementById('weeklyMaterialPlanReport');
     const demandModel = window.VisualDemandRecordsModel;
     const pager = window.VisualDemandGridPagination;
@@ -110,7 +111,7 @@
     const requiredColumns=['status','spu'];
     const columnOptions=()=>tab==='spu'?spuColumns:testColumns;
     const visibleColumns=()=>columnOptions().filter(([key])=>!hiddenColumns.includes(key));
-    const preferenceKey=()=>`ai-weekly-plan-view:v1:${encodeURIComponent(currentUser.id)}:${tab}`;
+    const preferenceKey=()=>scopeStorage(`ai-weekly-plan-view:v1:${encodeURIComponent(currentUser.id)}:${tab}`);
     const calculatedKeys=[...inventoryKeys,'days','total','copyRatio','copy','creativeRatio','creative'];
     const testPercentFormat=new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:2});
     const testQuantityText=allocations=>allocations.map(({quantity})=>display(quantity)).join('\n');
@@ -128,7 +129,7 @@
         return option?configuredAllocation(option,allocation.quantity):{...allocation,available:false};
       });
     }
-    const inventoryHelp='已制作但未投放的素材。数据为创建计划时的数据统计快照。';
+    const inventoryHelp='未投放库存指素材菜单中广告命名数为 0 的已制作素材。数据为创建计划时的统计快照。';
     const enabledGrades=()=>Object.entries(gradeRules).filter(([,rule])=>rule.enabled!==false);
     const ratioByGrade=percentage=>enabledGrades().map(([grade,rule])=>`${rule.label||grade+'级'} ${percentage(rule.copyPercent)}%`).join('，');
     const columnHelp={
