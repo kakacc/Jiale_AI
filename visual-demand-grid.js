@@ -109,7 +109,7 @@
     const completedDeleteHint=api.compactDemandBulkDelete?'交付素材为空时，勾选后可批量删除。':'';
     const compactProgressHelp={title:'进度状态说明',rows:[['草稿','填写全部必填项并提交后，需求直接进入已完成。'+bulkDeleteHint],['已完成','需求已提交，基础信息只读。'+completedDeleteHint]]};
     const influencerProgressHelp={title:'进度状态说明',rows:[['草稿','仅创建人可见，提交时检查必填项。'+bulkDeleteHint],
-      [M.supplementStatus,'已提交，仍有必填项待填写。其他人可见，补齐后可再次提交。'+bulkDeleteHint],['已完成','提交时必填项齐全，基础信息只读。'+completedDeleteHint]]};
+      [M.supplementStatus,'已提交，仍有必填项待填写。其他人可见，补齐后可再次提交。无交付素材和关联广告时，勾选后可批量删除。'],['已完成','提交时必填项齐全，基础信息只读。'+completedDeleteHint]]};
     const influencerAccountHelp={title:'红人账号说明',text:'红人账号输入内容不会拼接进素材名称'};
     const helpContent={
       influencerAccount:influencerAccountHelp,

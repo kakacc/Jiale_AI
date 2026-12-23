@@ -288,9 +288,10 @@
     const materials=store?.materials||[],namings=store?.namings||[];
     if(materials.some(m=>m.demandId===d.id&&!m.deletedAt))return '需求已有交付素材，不能删除，请先处理关联记录。';
     if(namings.some(n=>!n.deletedAt&&(n.demandId===d.id||n.legacyDemandId===d.id||materials.some(m=>m.demandId===d.id&&m.id===n.materialId))))return '需求存在关联广告，请先处理关联记录。';
+    if(d.demandType===M.influencerDemandType&&d.status===M.supplementStatus)return '';
     if(compactDemandBulkDelete&&M.isCompactDemandType(d.demandType)){
       if(isDraft(d)||d.status==='已完成')return '';
-      if(d.demandType===M.influencerDemandType)return d.status===M.supplementStatus?'':'仅草稿、待补充及交付素材为空的已完成需求支持删除。';
+      if(d.demandType===M.influencerDemandType)return '仅草稿、待补充及交付素材为空的已完成需求支持删除。';
       return '仅草稿及交付素材为空的已完成需求支持删除。';
     }
     if(!isDraft(d)&&!M.canDeleteDemand(d))return '仅草稿、待分配、待制作、项目暂停的需求支持删除。';
