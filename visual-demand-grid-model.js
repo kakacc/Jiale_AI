@@ -26,6 +26,8 @@
   const isDraft=d=>d?.submissionState==='draft';
   const canSubmitDemand=(d,directCompletion=false)=>Boolean(d&&!d.deletedAt&&(isDraft(d)
     ||(M.supportsSupplement(d.demandType,directCompletion)&&d.status===M.supplementStatus)));
+  const canEditDraftMaterial=d=>d.demandType==='ad-team'?isDraft(d):
+    d.demandType===M.influencerDemandType&&canSubmitDemand(d,true);
   const identity=actor=>typeof actor==='object'&&actor?{id:String(actor.id||''),name:String(actor.name||'')}:{id:'',name:String(actor||'')};
   function draftIdentity(d){
     const creation=(d.logs||[]).slice().reverse().find(log=>['创建草稿','复制需求'].includes(log.action))||(d.logs||[]).at(-1);
@@ -54,12 +56,12 @@
       editReason:sameType?'':'仅支持批量修改相同需求类型的数据',submitReason:eligibleToSubmit?'':directCompletion
         ?'仅支持批量提交草稿和红人素材制作的待补充需求。':'仅支持批量提交行状态为草稿的数据，请先取消勾选已提交的数据'};
   }
-  function batchFields(records,byType=false,directCompletion=false,requireInfluencerAccount=false,{detailFields=false,useDraftMaterial=false,uniqueInfluencerPostNumber=false,compactDeliveryEditing=false}={}){
+  function batchFields(records,byType=false,directCompletion=false,requireInfluencerAccount=false,{detailFields=false,useDraftMaterial=false,uniqueInfluencerPostNumber=false,compactDeliveryEditing=false,completionVersions=false}={}){
     if(!batchEligibility(records).sameType)throw new Error('仅支持批量修改相同需求类型的数据');
     const candidates=detailFields?[...orderedDetailFields(records[0],byType,directCompletion,compactDeliveryEditing),
-      ...(useDraftMaterial&&records[0].demandType==='ad-team'?[draftMaterial]:[]),demandRemark]:fields.filter(f=>f.key!=='version');
+      ...(useDraftMaterial?[draftMaterial]:[]),demandRemark]:fields.filter(f=>f.key!=='version');
     const separatePostNumbers=uniqueInfluencerPostNumber&&records.length>1&&records[0].demandType===M.influencerDemandType;
-    return candidates.filter(f=>!(separatePostNumbers&&f.key==='owner')&&records.every(d=>allowed(d,f.key,byType,directCompletion,compactDeliveryEditing)))
+    return candidates.filter(f=>!(completionVersions&&f.key==='version')&&!(separatePostNumbers&&f.key==='owner')&&records.every(d=>allowed(d,f.key,byType,directCompletion,compactDeliveryEditing)))
       .map(f=>({...f,required:records.some(d=>M.isDemandFieldRequired(d,f.key,directCompletion,requireInfluencerAccount))}));
   }
   function sortDemands(records,sort='request-desc',draftFirst=true){
@@ -81,7 +83,7 @@
   }
   const version=d=>JSON.stringify(d||null);
   const allowed=(d,key,byType=false,currentVersion=false,compactDeliveryEditing=false)=>{
-    if(key===draftMaterial.key)return byType&&currentVersion&&d.demandType==='ad-team'&&isDraft(d);
+    if(key===draftMaterial.key)return byType&&currentVersion&&canEditDraftMaterial(d);
     if(key===demandRemark.key)return byType&&currentVersion&&['visual-team','ad-team'].includes(d.demandType);
     if(key==='demandDirection')return currentVersion&&d.demandType==='visual-team';
     if(key==='version')return M.completesOnSubmit(d.demandType,currentVersion);
@@ -127,6 +129,7 @@
   }
   function normalize(field,value,config,d){
     let v=String(value??'').trim();const f=fieldSpec(field);if(!f||!allowed(d,field,config.byType,config.directCompletion,config.compactDeliveryEditing))throw new Error('该字段只读或不适用于此需求类型。');
+    if(field==='version'&&config.completionVersions)throw new Error('版本由系统自动生成，不能编辑。');
     const label=field==='influencerHomepage'&&config.partnershipPostImport?'帖子链接':f.label;
     if(field==='version')return M.validateDemandVersion(v,config.numericVersions);
     if(f.type==='reference'&&value&&typeof value==='object')return normalizeReference(value);
@@ -147,7 +150,7 @@
     const issues=[];
     const add=(field,message)=>issues.push({field,message});
     if(!M.currentDemandTypes.some(t=>t.value===d.demandType))add('demandType','请选择需求类型');
-    fields.filter(f=>allowed(d,f.key,config.byType,config.directCompletion)&&M.isDemandFieldRequired(d,f.key,config.directCompletion,config.requireInfluencerAccount)).forEach(f=>{
+    fields.filter(f=>!(config.completionVersions&&f.key==='version')&&allowed(d,f.key,config.byType,config.directCompletion)&&M.isDemandFieldRequired(d,f.key,config.directCompletion,config.requireInfluencerAccount)).forEach(f=>{
       if(!String(d[f.key]||'').trim())add(f.key,(f.key==='owner'&&d.demandType===M.influencerDemandType?'帖子编号':f.label)+'不能为空');
       else if(f.key==='influencerAccount'&&!M.influencerAccountToken(d[f.key]))add(f.key,'红人账号至少需包含一个英文字母或数字');
       else if(f.key!=='owner')try{normalize(f.key,d[f.key],config,d);}catch(e){add(f.key,e.message);}
@@ -160,7 +163,7 @@
   function emptyDraft(type='visual-team',actor='管理员',config={}){
     if(!M.currentDemandTypes.some(t=>t.value===type))throw new Error('请选择需求类型。');
     const user=identity(actor),draft={id:M.uid('VD'),demandType:type,submissionState:'draft',status:'',createdById:user.id,createdBy:user.name,draftOwnerId:user.id,draftOwnerName:user.name,source:{system:'PLATFORM'},logs:[],createdAt:M.now(),updatedAt:M.now(),revision:0};
-    if(M.completesOnSubmit(type,config.directCompletion))draft.version=M.defaultDemandVersion;
+    if(!config.completionVersions&&M.completesOnSubmit(type,config.directCompletion))draft.version=M.defaultDemandVersion;
     if(config.directCompletion&&type===M.influencerDemandType){
       for(const key of ['channelCategory','expression','materialType']){
         const first=config.options(key,draft).find(option=>option.value);
@@ -179,7 +182,7 @@
     for(const [key,value] of Object.entries(patch)){
       if(key===draftMaterial.key){
         if(!config.useDraftMaterial||!allowed(d,key,config.byType,config.directCompletion)||!value||typeof value!=='object')
-          throw new Error('仅投放组制作草稿支持修改素材。');
+          throw new Error('仅投放组制作草稿、红人素材制作草稿及待补充需求支持修改素材。');
         const media=M.normalizeDeliveryMedia(value.media);
         M.assertMaterialUploadSize(media.files,d.draftMaterial?.media?.files);
         const url=String(value.url||'').trim();
@@ -230,7 +233,7 @@
     if(batchEdit){const field=fields.find(f=>Object.hasOwn(patch,f.key)&&M.isDemandFieldRequired(d,f.key,config.directCompletion,config.requireInfluencerAccount)&&!String(patch[f.key]??'').trim());if(field)throw new Error((field.key==='owner'&&d.demandType===M.influencerDemandType?'帖子编号':field.label)+'为必填项，不可清空。');}
     const {next,changes}=changedValues(d,patch,config);
     if(config.uniqueInfluencerPostNumber&&(isNew||changes.some(change=>change.field==='owner')))M.assertUniqueInfluencerPostNumber(store,next);
-    if(config.compactDeliveryEditing&&config.versionConfig&&M.completesOnSubmit(d.demandType,config.directCompletion)){
+    if(!config.completionVersions&&config.compactDeliveryEditing&&config.versionConfig&&M.completesOnSubmit(d.demandType,config.directCompletion)){
       const affectsName=['version','completionDate','spu','materialType','expression','mainSellingPoint','scene','owner','influencerAccount','materialCategory'];
       if(changes.some(change=>affectsName.includes(change.field))){
         const target=M.compactDeliveryTarget(store,next,config.versionConfig);
@@ -255,7 +258,7 @@
     if(!canSubmitDemand(d,config.directCompletion))throw new Error('该需求已经提交，不能重复提交。');
     if(config.uniqueInfluencerPostNumber)M.assertUniqueInfluencerPostNumber(store,d);
     const compact=M.completesOnSubmit(d.demandType,config.directCompletion);
-    const values=compact&&!String(d.version??'').trim()?{...d,version:M.defaultDemandVersion}:d;
+    const values=!config.completionVersions&&compact&&!String(d.version??'').trim()?{...d,version:M.defaultDemandVersion}:d;
     const errors=requiredFieldIssues(values,config);
     if(errors.length&&!M.supportsSupplement(d.demandType,config.directCompletion)){
       throw Object.assign(new Error(errors.map(issue=>issue.message).join('；')),{fieldIssues:errors});
@@ -266,7 +269,7 @@
     const isFirstSubmission=isDraft(d)||!d.submittedAt;
     if(status==='已完成'&&compact){
       const material=M.completeDemandOnSubmission(store,d,{
-        at,actor:user,version:M.validateDemandVersion(values.version,config.numericVersions),namingProvider:config.namingProvider,
+        at,actor:user,version:config.completionVersions?'':M.validateDemandVersion(values.version,config.numericVersions),namingProvider:config.namingProvider,
         materialAddress:config.materialAddress,useDraftMaterial:config.useDraftMaterial,versionConfig:config.compactDeliveryEditing?config.versionConfig:null
       });
       delete d.draftMaterial;
@@ -274,7 +277,7 @@
     }
     if(isFirstSubmission)Object.assign(d,{submittedAt:at,submittedBy:user});
     Object.assign(d,{submissionState:'submitted',status,revision:(d.revision||0)+1});
-    if(compact&&status!=='已完成')d.version=values.version;
+    if(compact&&status!=='已完成'&&!config.completionVersions)d.version=values.version;
     if(status===M.supplementStatus){
       delete d.completedAt;
       if(!config.compactDeliveryEditing)delete d.completionDate;
@@ -302,7 +305,7 @@
     const issue=deleteRecordIssue(store,d,compactDemandBulkDelete);if(issue)throw new Error(issue);
     Object.assign(d,{deletedAt:M.now(),deletedBy:identity(actor).name,revision:(d.revision||0)+1});M.appendLog(d,'删除需求','在线表格确认删除，保留历史记录',identity(actor).name);return d;
   }
-  function copyRecord(d,actor='管理员',byType=false,directCompletion=false,uniqueInfluencerPostNumber=false,compactDeliveryEditing=false){
+  function copyRecord(d,actor='管理员',byType=false,directCompletion=false,uniqueInfluencerPostNumber=false,compactDeliveryEditing=false,completionVersions=false){
     assertDraftAccess(d,actor);const next=emptyDraft(d.demandType,actor);
     const businessKeys=[...fields.map(f=>f.key),'referenceItems','remark'];
     if(!compactDeliveryEditing)businessKeys.push('draftMaterial','completionDate','executionOwner','executionUrl','executionUrlMode','executionMaterialName','executionMethod');
@@ -314,7 +317,7 @@
     if(M.completesOnSubmit(d.demandType,directCompletion)&&!String(next.version??'').trim())next.version=M.defaultDemandVersion;
     if(compactDeliveryEditing){
       delete next.version;
-      if(M.completesOnSubmit(d.demandType,directCompletion))Object.assign(next,{version:M.defaultDemandVersion,versionMode:'auto'});
+      if(!completionVersions&&M.completesOnSubmit(d.demandType,directCompletion))Object.assign(next,{version:M.defaultDemandVersion,versionMode:'auto'});
     }
     next.requester=identity(actor).name;
     const days=M.productionDays(next.requestDate,next.completionDate,byType);next.productionDays=days!==null&&days>=0?days:null;

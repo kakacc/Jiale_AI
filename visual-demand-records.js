@@ -10,13 +10,16 @@
     const partnershipImport=api.partnershipPostImport?window.VisualDemandPartnershipImport:null;
     const materialAdCounts=Boolean(api.materialAdCounts);
     const tableUpdates=Boolean(api.materialTableUpdates);
+    const completionVersions=Boolean(api.completionVersions);
+    const followsColumnOrder=type=>tableUpdates&&type==='visual-team';
     const tableTools=window.VisualDemandTableTools;
     const versionInput=window.VisualDemandVersionInput;
     let recordFullscreen=false;
     const materialAdCountLabel='投放广告数';
     const materialCleanupTimeLabel='素材清理时间';
+    const landingPageSourceHelp='数据来源为Shopify的登陆页面路径（landing_page_path）';
     const materialTableHelp={
-      ads:'根据 <strong>广告命名</strong> 菜单中的投放平台对应的广告ID去重计数',
+      ads:'<span class="vd-material-ad-count-help">根据 <strong>广告命名</strong> 菜单中的投放平台对应的广告ID去重计数</span>',
       cleanup:'到达素材清理时间后，素材将被清理，请提前将素材下载至本地保存，以免遗失无法找回'
     };
     const hideMaterialTableHelp=media||materialAdCounts?window.bindVisualDemandHeaderHelp(root,{
@@ -24,6 +27,11 @@
       tooltipClass:'vd-material-table-tooltip',
       render:anchor=>anchor.dataset.vdMaterialAds?h(anchor.dataset.vdMaterialHelp):materialTableHelp[anchor.dataset.vdMaterialHelp]
     }):null;
+    if(api.searchableLandingPage)window.bindVisualDemandHeaderHelp(document.getElementById('mainDialog'),{
+      selector:'[data-vd-landing-help]',id:'vdLandingPageSourceTooltip',topLayer:true,
+      tooltipClass:'vd-landing-help-tooltip',
+      render:()=>h(landingPageSourceHelp)
+    });
     const metaAdIdLabel=metaBackfill?'Meta Ads 广告ID':'广告ID';
     const ruleIcon=key=>namingRules?.icon(key)||'';
     const hideNamingRule=namingRules?.bind(document);
@@ -51,7 +59,7 @@
     const googleAdMultiFields=Object.entries(M.googleAdvertisingMultiFilters);
     const googleDateLabel=api.demandOnly?'广告上线日期':'广告创建时间';
     const namingConfig=()=>({users:api.users.map(u=>u.name),pageValues:api.adOptions('adPage').map(o=>o.value),sourceValues:api.adOptions('adMaterialSource').map(o=>o.value),landingPageValues:api.searchableLandingPage?landingPageOptions():undefined,googleOptions:Object.fromEntries(googleAdMultiFields.map(([key])=>[key,api.adOptions(key).map(o=>o.value)])),googleDateLabel,producerInitials:api.producerInitials,categoryCode:value=>api.optionCode('materialCategory',value),numericVersions:tableUpdates,omitAdvertisingUrl:tableUpdates});
-    function readLatestBusiness(){const saved=localStorage.getItem(KEY);if(!saved)throw new Error('记录已更新，请刷新后重试。');const next=JSON.parse(saved);if(next.version!==1||!['demands','materials','namings','batches'].every(k=>Array.isArray(next[k])))throw new Error('记录无法读取，请刷新后重试。');if(unifiedProgress)M.normalizeProgressStore(next,true);return next;}
+    function readLatestBusiness(){const saved=localStorage.getItem(KEY);if(!saved)throw new Error('记录已更新，请刷新后重试。');const next=JSON.parse(saved);if(next.version!==1||!['demands','materials','namings','batches'].every(k=>Array.isArray(next[k])))throw new Error('记录无法读取，请刷新后重试。');if(unifiedProgress)M.normalizeProgressStore(next,true,completionVersions);return next;}
     const can=code=>api.currentUser.isOrgAdmin||api.currentUser.permissions?.includes(code);
     const guard=code=>{if(can(code))return true;api.toast('当前账号没有此操作权限','warning');return false;};
     const options=(values,selected='',empty='全部')=>(empty===null?'':'<option value="">'+h(empty)+'</option>')+values.map(v=>{const value=typeof v==='object'?v.value:v,label=typeof v==='object'?v.label:v;return '<option value="'+h(value)+'" '+(value===selected?'selected':'')+'>'+h(label)+'</option>';}).join('');
@@ -59,9 +67,10 @@
     function materialNaming(m,d={},values={}) {
       d=d||{};
       if(api.influencerAccountNaming&&d.demandType===M.influencerDemandType&&m.name&&!Object.keys(values).length)return {name:m.name,missing:[]};
-      return namingState({...d,...m},{owner:m.deliveredBy||d.owner,completionDate:m.deliveredAt||d.completionDate,version:M.materialVersion(m,d),materialType:m.type||m.materialType||d.materialType,...values});
+      const version=completionVersions&&d.status!=='已完成'?'':M.materialVersion(m,d);
+      return namingState({...d,...m},{owner:m.deliveredBy||d.owner,completionDate:m.deliveredAt||d.completionDate,version,materialType:m.type||m.materialType||d.materialType,...values});
     }
-    const versionConfig=api.materialVersionIncrement?{naming:namingState,materialNaming,numericVersions:tableUpdates}:null;
+    const versionConfig=api.materialVersionIncrement?{naming:namingState,materialNaming,numericVersions:tableUpdates,completionVersions}:null;
     let versionPreviewEntries;
     function materialName(m,d) {return materialNaming(m,d).name||(!d?m.name:'')||'待补全命名信息';}
     function namingField(state,id,demandType) {
@@ -91,11 +100,11 @@
       const label=files.every(file=>file.cleanedAt)?'查看文件信息':'查看 '+files.length+' 个文件';
       return '<button type="button" class="table-link vd-material-file-link" data-vd-material-detail="'+h(record.id)+'">'+label+'</button>';
     }
-    function materialUrlField(id, value, help, required=false, helpId='', includeRule=false) {
+    function materialUrlField(id, value, help, required=false, helpId='', includeRule=false, resetLabel='按规则重新生成') {
       return '<div class="vd-form-full vd-address-field"><label for="'+id+'">素材URL'+(required?' <em class="required-mark">*</em>':'')+'</label>'+
         '<input id="'+id+'" name="url" type="text" aria-label="素材URL" '+(required?'required ':'')+'maxlength="2048" value="'+h(value)+'" placeholder="支持局域网共享路径或 HTTP/HTTPS 链接">'+
         '<div class="vd-address-actions"><small class="vd-type-help" data-material-address-state '+(helpId?'id="'+helpId+'"':'')+'>'+h(help)+'</small>'+
-        '<span class="vd-url-rule-action"><button type="button" class="text-button" data-vd-regenerate-address>按规则重新生成</button>'+(includeRule?ruleIcon('url'):'')+'</span></div></div>';
+        '<span class="vd-url-rule-action"><button type="button" class="text-button" data-vd-regenerate-address>'+h(resetLabel)+'</button>'+(includeRule?ruleIcon('url'):'')+'</span></div></div>';
     }
     async function copyMaterialName(value) {try{await navigator.clipboard.writeText(value);api.toast('素材名称已复制');}catch{api.toast('复制失败，请选中素材名称手动复制','warning');}}
     async function copyMaterialAddress(value) {try{await navigator.clipboard.writeText(value);api.toast('素材地址已复制');}catch{api.toast('复制失败，请手动选择并复制素材地址','warning');}}
@@ -194,8 +203,13 @@
       }catch(error){api.toast(error.name==='QuotaExceededError'?'浏览器存储空间不足，广告筛选未保存。':error.message||'广告筛选保存失败，请稍后重试','warning');}
     }
     function updateAdFilterSaveState() {const form=$('#vdAdvertisingFilter'),state=$('#vdAdFilterSaveState');if(form&&state)state.textContent=adFilterSaveLabel(readFilterForm(form));}
-    function demandDimensionFilterValues(field,value) {
-      return M.filterValues(M.filterValues(value).map(option=>api.optionCode(field,option,demandTypeTab)));
+    function demandDimensionFilterValues(field,value,type=demandTypeTab) {
+      return M.filterValues(M.filterValues(value).map(option=>api.optionCode(field,option,type)));
+    }
+    function dimensionFilterOptions(key,type,values) {
+      const options=new Map(api.adOptions(key,type).map(option=>[option.value,option]));
+      for(const value of values)if(value&&!options.has(value))options.set(value,{value,label:label(key,value,type)});
+      return [...options.values()];
     }
     function comparableDemandFilters(input){
       const value=scopedDemandFilters(input);
@@ -216,6 +230,19 @@
     }
     function setColumnLayout(value){
       columnLayout=value;
+      if(followsColumnOrder(demandTypeTab)){
+        const form=$('#vdFilterForm'),footer=form?.querySelector('.vd-demand-filter-footer');
+        if(footer){
+          const controls=new Map([...form.querySelectorAll('[data-vd-demand-filter-field]')].map(field=>[field.dataset.vdDemandFilterField,field]));
+          orderedDemandFilterFields(demandTypeTab).forEach(([key],index)=>{
+            const field=controls.get(key);
+            const advanced=index>=5;
+            field.hidden=advanced&&!filtersExpanded;
+            field.classList.toggle('vd-filter-advanced',advanced);
+            footer.before(field);
+          });
+        }
+      }
       updateFilterSaveState();
     }
     function applyFilters(save=false) {
@@ -263,9 +290,10 @@
       if(!store||store.version!==1||!['demands','materials','namings','batches'].every(k=>Array.isArray(store[k])))throw new Error('记录格式异常');
       if(!saved)localStorage.setItem(KEY,JSON.stringify(store));
     } catch(error) {storageProblem='本地记录暂时无法读取或保存，请保留当前浏览器数据并稍后重试。';store={version:1,demands:[],materials:[],namings:[],batches:[]};}
-    try{const progressChanged=M.normalizeProgressStore(store,unifiedProgress),adsChanged=M.normalizeAdvertisingRelations(store),draftsChanged=window.VisualDemandGridModel.normalizeDraftOwnership(store,api.users),samplesChanged=ensureStatusExamples(store);if((progressChanged||adsChanged||draftsChanged||samplesChanged)&&!storageProblem)localStorage.setItem(KEY,JSON.stringify(store));}catch(error){storageProblem='记录更新暂时无法保存，请保留浏览器数据后重试。';}
+    try{const progressChanged=M.normalizeProgressStore(store,unifiedProgress,completionVersions),adsChanged=M.normalizeAdvertisingRelations(store),draftsChanged=window.VisualDemandGridModel.normalizeDraftOwnership(store,api.users),samplesChanged=ensureStatusExamples(store);if((progressChanged||adsChanged||draftsChanged||samplesChanged)&&!storageProblem)localStorage.setItem(KEY,JSON.stringify(store));}catch(error){storageProblem='记录更新暂时无法保存，请保留浏览器数据后重试。';}
     store.demands.forEach(d=>{if(!d.demandType&&d.source?.system==='DEMO')d.demandType=d.id==='VD-DEMO-005'?'ad-team':'visual-team';});
     function persistBusiness(next) {
+      if(completionVersions)M.normalizeProgressStore(next,unifiedProgress,true);
       const previous=api.wecom||api.uniqueInfluencerPostNumber?readLatestBusiness().demands:null;
       if(api.uniqueInfluencerPostNumber)M.assertUniqueInfluencerPostChanges(previous,next.demands);
       localStorage.setItem(KEY,JSON.stringify(next));
@@ -388,7 +416,7 @@
     }
     function demandFilterFields(type){
       const text=(key,title,placeholder='输入'+title)=>[key,title,'text',placeholder];
-      const common=[text('demandId','需求ID'),text('title','需求名称'),text('spu','SPU')];
+      const common=[text('demandId','需求ID'),text('title','需求名称'),text('spu',followsColumnOrder(type)?'需求SPU':'SPU')];
       const creative=[['channelCategory','渠道归类'],['materialType','素材格式'],['expression','表达方式'],
         ['mainSellingPoint','主卖点'],['scene','场景']];
       const audits=[['completion','完成日期','range'],['version','版本'],['materialCategory','素材类型'],
@@ -399,10 +427,22 @@
           :[['owner','制作人']];
         return [...common,...creative,['materialCategory','素材类型'],...assignee,...(unifiedProgress?[['status','进度状态']]:[]),...audits.filter(([key])=>key!=='materialCategory')];
       }
-      return [...common,['businessChannel','业务渠道'],['productLevel','产品级别'],['demandSource','需求来源'],
+      return [...common,...(followsColumnOrder(type)?[['demandDirection','需求方向']]:[]),
+        ['businessChannel','业务渠道'],['productLevel','产品级别'],['demandSource','需求来源'],
         ['request','下需日期','range'],['ddl','DDL','range'],...creative,['requester','需求对接人'],
         ['priority','优先级'],['status','进度状态'],['owner','制作人'],...audits,
         ...(unifiedProgress&&type==='visual-team'?[text('planId','计划ID')]:[])];
+    }
+    function orderedDemandFilterFields(type){
+      const fields=demandFilterFields(type);
+      if(!followsColumnOrder(type)){
+        const quick=['demandId','title','spu','expression',M.isCompactDemandType(type)?'channelCategory':'status'];
+        return [...quick.map(key=>fields.find(field=>field[0]===key)),...fields.filter(([key])=>!quick.includes(key))];
+      }
+      const filterKeys={id:'demandId',requestDate:'request',completionDate:'completion',createdAt:'created'};
+      const byKey=new Map(fields.map(field=>[field[0],field]));
+      const ordered=grid.columnOrder().map(key=>byKey.get(filterKeys[key]||key)).filter(Boolean);
+      return [...ordered,...fields.filter(field=>!ordered.includes(field))];
     }
     function scopedDemandFilters(input,type=demandTypeTab){
       if(!type)return M.normalizeDemandFilters(input,api.demandOnly);
@@ -413,28 +453,24 @@
     }
     function currentDemandFilterMarkup(){
       const rows=visibleDemands().filter(d=>d.demandType===demandTypeTab);
-      const fields=demandFilterFields(demandTypeTab);
-      const quick=['demandId','title','spu','expression',M.isCompactDemandType(demandTypeTab)?'channelCategory':'status'];
       function fieldOptions(key,selected){
         if(key==='status')return progressFilterStatuses(demandTypeTab).map(value=>({value,label:M.progressLabel(value)}));
         if(key==='priority')return ['P0','P1','P2'];
-        const isDimension=M.demandDimensionFilters.includes(key);
-        const values=new Map(isDimension?api.adOptions(key,demandTypeTab).map(option=>[option.value,option]):[]);
-        const rowValues=rows.map(d=>key==='creator'?M.demandCreator(d):isDimension?api.optionCode(key,d[key],demandTypeTab):d[key]);
-        for(const value of [...rowValues,...selected]){
-          if(value&&!values.has(value))values.set(value,{value,label:isDimension?label(key,value,demandTypeTab):value});
-        }
-        return [...values.values()];
+        if(M.demandDimensionFilters.includes(key))return dimensionFilterOptions(key,demandTypeTab,
+          [...rows.map(d=>api.optionCode(key,d[key],demandTypeTab)),...selected]);
+        return [...new Set([...rows.map(d=>key==='creator'?M.demandCreator(d):d[key]),...selected].filter(Boolean))];
       }
-      return [...quick.map(key=>fields.find(field=>field[0]===key)),...fields.filter(([key])=>!quick.includes(key))].map(([key,title,control,placeholder])=>{
+      return orderedDemandFilterFields(demandTypeTab).map(([key,title,control,placeholder],index)=>{
         let markup;
         if(control==='range')markup=rangeMarkup(key,title);
-        else if(control==='text')markup='<label>'+title+'<input name="'+key+'" placeholder="'+h(placeholder)+'" maxlength="200" value="'+h(filters[key])+'"></label>';
+        else if(control==='text')markup='<label'+(followsColumnOrder(demandTypeTab)?' class="vd-filter-field"':'')+'>'+title+'<input name="'+key+'" placeholder="'+h(placeholder)+'" maxlength="200" value="'+h(filters[key])+'"></label>';
         else {
           const selected=M.demandDimensionFilters.includes(key)?demandDimensionFilterValues(key,filters[key]):M.filterValues(filters[key]);
           markup=filterDropdownMarkup('vdDemandFilter',key,title,fieldOptions(key,selected),selected);
         }
-        return quick.includes(key)?markup:'<div class="vd-filter-advanced vd-type-filter-field" '+(filtersExpanded?'':'hidden')+'>'+markup+'</div>';
+        const advanced=index>=5;
+        if(followsColumnOrder(demandTypeTab))return '<div class="vd-type-filter-field'+(advanced?' vd-filter-advanced':'')+'" data-vd-demand-filter-field="'+key+'" '+(advanced&&!filtersExpanded?'hidden':'')+'>'+markup+'</div>';
+        return advanced?'<div class="vd-filter-advanced vd-type-filter-field" '+(filtersExpanded?'':'hidden')+'>'+markup+'</div>':markup;
       }).join('');
     }
     function legacyDemandFilterMarkup(typeDropdown){
@@ -462,7 +498,7 @@
     function materialFiltered() {
       return M.materialRows(store,{countAds:materialAdCounts||tableUpdates}).filter(({material:m,demand:d,namingCount,adCounts})=>
         (!cleanupViewAt||M.isMaterialCleanupUpcoming(m,cleanupViewAt))&&
-        M.materialMatchesFilters(m,d,materialFilters,materialName(m,d),api.demandOnly,{adCount:totalMaterialAds(adCounts),namingCount})
+        M.materialMatchesFilters(m,d,materialFilters,materialName(m,d),api.demandOnly,{adCount:totalMaterialAds(adCounts),namingCount},api.optionCode)
       ).sort((a,b)=>(b.material.createdAt||b.material.deliveredAt||'').localeCompare(a.material.createdAt||a.material.deliveredAt||'')||a.material.id.localeCompare(b.material.id));
     }
     const totalMaterialAds=counts=>(counts?.[M.META_ADS]||0)+(counts?.[M.GOOGLE_ADS]||0);
@@ -514,7 +550,7 @@
         if(!next.pendingMaterialFileCleanup?.length)return;
         const activeIds=new Set([
           ...next.materials.flatMap(m=>media.mediaFiles(m.media).filter(file=>!file.cleanedAt).map(file=>file.id)),
-          ...next.demands.filter(d=>!d.deletedAt&&d.submissionState==='draft').flatMap(d=>media.mediaFiles(d.draftMaterial?.media).map(file=>file.id))
+          ...next.demands.filter(d=>!d.deletedAt).flatMap(d=>media.mediaFiles(d.draftMaterial?.media).map(file=>file.id))
         ]);
         const pending=new Set(next.pendingMaterialFileCleanup.filter(id=>!activeIds.has(id)));
         if(!pending.size)return;
@@ -557,13 +593,20 @@
       const producer=dropdown('producer','制作人',values('producer',({material:m,demand:d})=>m.deliveredBy||d.executionOwner||d.owner,people));
       const type=dropdown('demandType','需求类型',api.demandOnly?M.currentDemandTypes:M.demandTypes);
       if(!api.demandOnly)return text('materialId','素材ID')+text('name','素材名称')+text('sourceDemand','来源需求','输入需求ID或名称')+type+text('spu','SPU')+producer+rangeMarkup('completion','完成日期',materialFilters);
+      const direction=tableUpdates?materialDirectionFilter(prefix,all):'';
       return text('materialId','素材ID')+text('name','素材名称')+text('sourceDemandId','来源需求ID')+text('sourceDemandName','来源需求名称')+type+dropdown('spu','需求SPU',values('spu',({demand:d})=>d.spu))+
-        dropdown('requester','需求对接人',values('requester',({demand:d})=>d.requester,people))+producer+
+        direction+dropdown('requester','需求对接人',values('requester',({demand:d})=>d.requester,people))+producer+
         dropdown('version','版本',values('version',({material:m,demand:d})=>M.materialVersion(m,d)))+
         (tableUpdates?M.materialCountFilters.map(([key,title])=>materialCountRange(key,title)).join(''):'')+
         rangeMarkup('started','开始日期',materialFilters)+rangeMarkup('created','创建时间',materialFilters)+
         dropdown('creator','创建人',values('creator',({material:m,demand:d})=>M.materialCreator(m,d),people))+
         (media?rangeMarkup('cleanup','素材清理日期',materialFilters):'');
+    }
+    function materialDirectionFilter(prefix,rows){
+      const key='demandDirection',type='visual-team';
+      const selected=demandDimensionFilterValues(key,materialFilters[key],type);
+      const options=dimensionFilterOptions(key,type,[...rows.map(({demand})=>api.optionCode(key,demand[key],type)),...selected]);
+      return filterDropdownMarkup(prefix,key,'需求方向',options,selected);
     }
     function materialCountRange(key,label){
       const bound=(suffix,name)=>'<input type="number" min="0" step="1" name="'+key+suffix+'" value="'+h(materialFilters[key+suffix])+'" aria-label="'+label+name+'" placeholder="'+name+'">';
@@ -740,13 +783,10 @@
       if(attempt.status==='failed')return '失败';
       return attempt.total?'成功':'无待处理记录';
     }
-    function dailyLogDetails(run,renderRecords) {
-      return '<ol class="vd-meta-log-attempts">'+run.attempts.map((attempt,index)=>{
-        const label=index?'第 '+index+' 次重试':'首次执行';
-        const result=metaLogResult(attempt);
-        return '<li><div><strong>'+label+'</strong><time>'+h(attempt.startedAt)+'</time><span>'+result+'</span></div>'+
-          (attempt.message?'<p class="vd-warning">'+h(attempt.message)+'</p>':'')+(attempt.records.length?renderRecords(attempt.records):'')+'</li>';
-      }).join('')+'</ol>';
+    function dailyLogRecordTable(label,headers,rows) {
+      return '<div class="vd-table-scroll vd-daily-log-records"><table class="vd-table" aria-label="'+h(label)+'"><thead><tr>'+
+        headers.map(header=>'<th scope="col">'+h(header)+'</th>').join('')+'</tr></thead><tbody>'+
+        (rows||'<tr><td class="vd-empty" colspan="'+headers.length+'">暂无明细数据</td></tr>')+'</tbody></table></div>';
     }
     async function openMetaAdIdLogs() {
       if(!metaBackfill||adFilters.platform!==M.META_ADS)return;
@@ -757,9 +797,9 @@
         description:'每日处理前一自然日创建的 Meta Ads 广告命名。按同一广告账户下的完整广告名称匹配；未匹配或同名冲突时，广告ID留空。失败后重试原批次。',
         runs:hasRecordedRuns?store.metaAdIdRuns:await metaBackfill.demoLogs(),
         columns:[['matched','已回填'],['unmatched','未匹配'],['ambiguous','同名冲突'],['manual','保留人工值']],
-        renderRecords:rows=>'<ul class="vd-meta-log-records">'+rows.map(row=>
-          '<li><span>'+h(row.name||'未填写广告名称')+'</span><span>'+h(rowLabels[row.status])+'</span><code>'+h(row.adId||'—')+'</code></li>'
-        ).join('')+'</ul>'
+        renderRecords:rows=>dailyLogRecordTable('Meta Ads 广告ID回填明细',['广告名称','状态','Meta Ads广告ID'],rows.map(row=>
+          '<tr><td>'+h(row.name||'未填写广告名称')+'</td><td>'+h(rowLabels[row.status]||row.status||'—')+'</td><td>'+h(row.adId||'—')+'</td></tr>'
+        ).join(''))
       });
     }
     function partnershipLogRecords(records) {
@@ -768,8 +808,7 @@
         const link=url?'<a class="table-link" href="'+h(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':label;
         return '<tr><td>'+h(row.demandId||'—')+'</td><td>'+h(row.postNumber||'—')+'</td><td>'+h(row.influencerAccount||'—')+'</td><td>'+link+'</td><td>'+h(row.status)+'</td></tr>';
       }).join('');
-      return '<section class="vd-table-scroll vd-partnership-log-records"><table class="vd-table" aria-label="帖子导入明细">'+
-        '<thead><tr><th>需求ID</th><th>帖子编号</th><th>红人账号</th><th>帖子链接</th><th>导入结果</th></tr></thead><tbody>'+rows+'</tbody></table></section>';
+      return dailyLogRecordTable('帖子导入明细',['需求ID','帖子编号','红人账号','帖子链接','导入结果'],rows);
     }
     function openPartnershipLogs() {
       if(!partnershipImport||demandTypeTab!==M.influencerDemandType)return;
@@ -777,7 +816,6 @@
       openDailyLogs({
         title:'合创中心帖子导入',detailLabel:'导入执行明细',tableLabel:'合创中心每日执行日志',subtitle:recorded?.length?'北京时间':'原型演示 · 北京时间',
         description:'每日06:00（UTC+8，北京时间）拉取 合创中心 前1日创建的帖子。每个帖子只新增一条待补充需求，失败后重试原批次。',
-        dataDateLabel:'帖子创建日期',
         runs:recorded?.length?recorded:store.partnershipImportDemoRuns||[],
         columns:[['created','已新增'],['updated','已导入原草稿'],['duplicate','重复跳过'],['invalid','无效跳过']],
         renderRecords:partnershipLogRecords,
@@ -799,8 +837,9 @@
       }catch(error){api.toast(error.message,'warning');}
       finally{button.disabled=false;}
     }
-    function openDailyLogs({title,tableLabel,subtitle,description,runs,columns,renderRecords,runDemo,detailLabel='回填执行明细',dataDateLabel='数据创建日期'}) {
+    function openDailyLogs({title,tableLabel,subtitle,description,runs,columns,renderRecords,runDemo,detailLabel='回填执行明细'}) {
       runs=runs.slice().sort((a,b)=>b.runDate.localeCompare(a.runDate));
+      const dataDateLabel='数据创建日期';
       const dateFields=[['runDate','调度日期'],['dataDate',dataDateLabel]];
       const pageSize=10;
       let page=1,applied={},draft={};
@@ -891,10 +930,12 @@
         if(returnDate)[...results.querySelectorAll('[data-meta-log-date]')].find(button=>button.dataset.metaLogDate===returnDate)?.focus();
       }
       function showDetails(run) {
+        const finalAttempt=run.attempts.at(-1);
+        const finalMessage=finalAttempt?.message||(finalAttempt?.status==='failed'?'本次调度执行失败。':'');
         api.openDialog(title+'明细',subtitle,'<section class="dialog-wide-content vd-meta-log" aria-label="'+h(detailLabel)+'">'+
           '<button type="button" class="table-link vd-meta-log-back"><span aria-hidden="true">←</span> 返回表格</button>'+
           '<p>调度日期 '+h(run.runDate)+'　·　'+h(dataDateLabel)+' '+h(run.dataDate)+'</p>'+
-          (run.attempts.length?dailyLogDetails(run,renderRecords):'<p>本次调度正在执行。</p>')+'</section>','关闭',api.closeDialog);
+          (finalAttempt?(finalMessage?'<p class="vd-warning">'+h(finalMessage)+'</p>':'')+renderRecords(finalAttempt.records||[]):'<p>本次调度正在执行。</p>')+'</section>','关闭',api.closeDialog);
         const back=$('.vd-meta-log-back');
         back.addEventListener('click',()=>showTable(run.runDate));
         back.focus();
@@ -1053,6 +1094,24 @@
     function finishBatchDemand(message) {
       grid.clearSelection();api.closeDialog();render();api.toast(message);
     }
+    function confirmCompleted(records){
+      const rows=records.map(d=>{
+        const material=materialsFor(d.id).find(item=>item.id===d.executionMaterialId);
+        const name=d.executionMaterialName||material?.name||'';
+        const preview=name?null:namingState(d,{owner:d.executionOwner??d.owner,completionDate:d.completionDate,version:d.version});
+        return '<tr><td><strong>'+h(d.title||'—')+'</strong><small>'+h(d.id)+'</small></td><td>'+
+          (name?'<div class="vd-copyable-material-name"><span>'+h(name)+'</span><button type="button" class="table-link vd-copy-material-name" data-vd-copy-completed-name="'+h(name)+'" aria-label="复制素材名称">复制</button></div>':api.namingPreviewMarkup(preview))+
+          '</td><td>'+h(d.version||'—')+'</td><td>'+h(d.completionDate||'—')+'</td></tr>';
+      }).join('');
+      api.openDialog(records.length===1?'完成确认':'批量完成确认','以下 '+records.length+' 条需求已完成',
+        '<div class="dialog-wide-content vg-preview vg-submit-preview vd-completion-confirm"><div class="vg-preview-scroll"><table><thead><tr><th scope="col">需求名称/ID</th><th scope="col">素材名称</th><th scope="col">版本</th><th scope="col">完成日期</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>',
+        '确认',api.closeDialog,'business',api.closeDialog);
+      $('#mainDialog .dialog-cancel').hidden=true;
+      $('#dialogBody').onclick=event=>{
+        const copy=event.target.closest('[data-vd-copy-completed-name]');
+        if(copy)copyMaterialName(copy.dataset.vdCopyCompletedName);
+      };
+    }
     function batchAssignProducer(records) {
       const selection=batchSelection(records,'canAssign');if(!selection)return;
       const users=api.users.map(u=>({value:u.name,label:u.name+' · '+u.department}));
@@ -1084,6 +1143,8 @@
       return '<button type="button" data-vd-related-versions aria-expanded="false" aria-label="'+label+'" title="'+label+'"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="10" height="12" rx="1.8"/><path d="M6 5.5h4M6 8h4M6 10.5h3"/></svg></button>';
     }
     function versionEditor(value,id,accessibleName='版本') {
+      if(completionVersions)return '<div class="vd-version-editor"><div class="vd-version-label"><label for="'+id+'">版本</label>'+versionLookupButton()+
+        '</div><input id="'+id+'" name="version" aria-label="'+h(accessibleName)+'" value="'+h(value)+'" placeholder="完成后自动生成" readonly></div>';
       return '<div class="vd-version-editor"><div class="vd-version-label"><label for="'+id+'">版本 <em class="required-mark">*</em></label>'+
         versionLookupButton()+'</div>'+
         (tableUpdates?versionInput.markup('id="'+id+'" name="version" aria-label="'+h(accessibleName)+'" aria-describedby="'+id+'-error" required',value):
@@ -1097,18 +1158,50 @@
     }
     const versionEntries=()=>M.materialVersionEntries(readLatestBusiness(),versionConfig);
     function compactVersion(d){
+      if(completionVersions)return d.status==='已完成'?d.version||'':'';
       const target=M.compactDeliveryTarget(store,d,versionConfig);
       versionPreviewEntries??=M.materialVersionEntries(store,versionConfig);
       return M.planMaterialVersions(versionPreviewEntries,[target])[0].version;
     }
-    function bindVersionLookup(scope,getTargets){
+    const relatedVersionPageSize=5;
+    function relatedVersionTable(rows,page=1,emptyMessage='暂无数据'){
+      const pages=Math.ceil(rows.length/relatedVersionPageSize),start=(page-1)*relatedVersionPageSize;
+      const pageRows=rows.slice(start,start+relatedVersionPageSize);
+      const pagination=pages>1?'<nav class="vd-related-versions-pages" aria-label="同命名素材分页">'+
+        '<button type="button" class="button secondary" data-vd-version-page="prev"'+(page===1?' disabled':'')+'>上一页</button>'+
+        '<span role="status">'+page+' / '+pages+'</span>'+
+        '<button type="button" class="button secondary" data-vd-version-page="next"'+(page===pages?' disabled':'')+'>下一页</button></nav>':'';
+      return '<p class="vd-related-versions-intro">以下为当前素材命名除版本外同命名素材名称：</p>'+
+        '<p class="vd-related-versions-note">不包含未完成的需求素材命名</p>'+
+        '<table aria-label="同命名素材"><thead><tr><th scope="col">需求ID</th><th scope="col">素材名称</th></tr></thead><tbody>'+
+        (pageRows.map(({demandId,name})=>'<tr><td>'+h(demandId||'—')+'</td><td>'+h(name)+'</td></tr>').join('')||
+          '<tr><td class="vd-related-versions-empty" colspan="2">'+h(emptyMessage)+'</td></tr>')+'</tbody></table>'+pagination;
+    }
+    function bindVersionLookup(scope,getTargets,{showDemandIds=false}={}){
       const bubble=document.createElement('div');
       bubble.id=M.uid('vd-related-versions');bubble.className='vd-related-versions';bubble.setAttribute('popover','auto');
+      if(showDemandIds)bubble.classList.add('vd-related-versions-with-table');
       bubble.setAttribute('role','region');bubble.setAttribute('aria-label','除版本外同命名素材');
-      let trigger=null;
+      let trigger=null,relatedRows=[],relatedPage=1;
       const close=()=>{if(bubble.matches(':popover-open'))bubble.hidePopover();};
+      const position=()=>{
+        const rect=trigger.getBoundingClientRect(),box=bubble.getBoundingClientRect();
+        bubble.style.left=Math.max(12,Math.min(rect.left,innerWidth-box.width-12))+'px';
+        bubble.style.top=(rect.bottom+8+box.height<=innerHeight?rect.bottom+8:Math.max(12,rect.top-box.height-8))+'px';
+      };
       bubble.addEventListener('beforetoggle',event=>{
-        if(event.newState==='closed'){trigger?.setAttribute('aria-expanded','false');trigger=null;bubble.replaceChildren();}
+        if(event.newState==='closed'){trigger?.setAttribute('aria-expanded','false');trigger=null;relatedRows=[];bubble.replaceChildren();}
+      });
+      if(showDemandIds)bubble.addEventListener('click',event=>{
+        const control=event.target.closest('[data-vd-version-page]');
+        if(!control||control.disabled)return;
+        const direction=control.dataset.vdVersionPage;
+        relatedPage+=direction==='next'?1:-1;
+        bubble.innerHTML=relatedVersionTable(relatedRows,relatedPage);
+        position();
+        bubble.scrollTop=0;
+        const preferred=bubble.querySelector('[data-vd-version-page="'+direction+'"]:enabled');
+        (preferred||bubble.querySelector('[data-vd-version-page]:enabled'))?.focus({preventScroll:true});
       });
       scope.addEventListener('keydown',event=>{
         if(event.key!=='Escape'||!bubble.matches(':popover-open'))return;
@@ -1125,18 +1218,24 @@
         let content;
         try{
           const existing=versionEntries();
-          const matches=getTargets(button).map(target=>M.matchingMaterialNames(existing,target));
-          const names=[...new Set(matches.flatMap(list=>list||[]))];
-          content=names.length?'<ul>'+names.map(name=>'<li>'+h(name)+'</li>').join('')+'</ul>':
-            '<p>'+(matches.some(Boolean)?'暂无同命名素材':'请先补齐素材命名信息')+'</p>';
-        }catch{content='<p>暂时无法读取素材，请重试</p>';}
+          const matches=getTargets(button).map(target=>M.matchingMaterialEntries(existing,target));
+          const entries=matches.flatMap(list=>list||[]);
+          if(showDemandIds){
+            const unique=new Map(entries.map(entry=>[JSON.stringify([entry.demandId,entry.name]),entry]));
+            relatedRows=[...unique.values()];
+            relatedPage=1;
+            content=relatedVersionTable(relatedRows,relatedPage);
+          }
+          else{
+            const names=[...new Set(entries.map(entry=>entry.name))];
+            content=names.length?'<ul>'+names.map(name=>'<li>'+h(name)+'</li>').join('')+'</ul>':
+              '<p>'+(matches.some(Boolean)?'暂无同命名素材':'请先补齐素材命名信息')+'</p>';
+          }
+        }catch{content=showDemandIds?relatedVersionTable([],1,'暂时无法读取素材，请重试'):'<p>暂时无法读取素材，请重试</p>';}
         if(!bubble.isConnected)scope.append(bubble);
         bubble.innerHTML=content;trigger=button;
-        const rect=button.getBoundingClientRect();
         bubble.showPopover({source:button});
-        const box=bubble.getBoundingClientRect();
-        bubble.style.left=Math.max(12,Math.min(rect.left,innerWidth-box.width-12))+'px';
-        bubble.style.top=(rect.bottom+8+box.height<=innerHeight?rect.bottom+8:Math.max(12,rect.top-box.height-8))+'px';
+        position();
         button.setAttribute('aria-controls',bubble.id);button.setAttribute('aria-expanded','true');
       });
       return close;
@@ -1218,36 +1317,42 @@
       const currentStatus=records.every(d=>d.status===records[0].status)?records[0].status:'';
       const menuId='vdBatchExecutionStatusMenu';
       const editedVersions=new Set();
-      const initialVersions=versionConfig?rows.map(({defaults})=>defaults.version):batchExecutionVersions(rows,rows.map(({defaults})=>defaults),editedVersions);
+      const initialVersions=versionConfig?rows.map(({d,defaults})=>completionVersions?compactVersion(d):defaults.version):batchExecutionVersions(rows,rows.map(({defaults})=>defaults),editedVersions);
       const rowMarkup=({d,defaults},index)=>{
         const version=initialVersions[index];
         const state=namingState(d,{...defaults,version});
+        const versionLabel=h(d.id+' 版本');
+        const versionField=completionVersions?'<input name="version" aria-label="'+versionLabel+'" placeholder="完成后自动生成" readonly>':
+          versionConfig?versionEditor(version,'vdBatchVersion'+index,d.id+' 版本'):
+          '<input name="version" aria-label="'+versionLabel+'" required maxlength="200" value="'+h(version)+'">';
+        const copy=completionVersions?'':'<button type="button" class="vd-batch-name-copy" data-batch-copy-execution-name="'+h(state.name||'')+'" title="复制素材名称" aria-label="'+h('复制素材名称 '+d.id)+'"'+(state.name?'':' disabled')+'></button>';
         return '<tr data-vd-batch-execution-row><td><strong>'+h(d.title||'未命名需求')+'</strong><small>'+h(d.id)+'</small></td>'+
-          '<td><div class="naming-preview-field vd-batch-name-preview"><output data-batch-execution-name aria-label="素材名称">'+api.namingPreviewMarkup(state)+'</output>'+
-          '<button type="button" class="vd-batch-name-copy" data-batch-copy-execution-name="'+h(state.name||'')+'" title="复制素材名称" aria-label="'+h('复制素材名称 '+d.id)+'"'+(state.name?'':' disabled')+'></button></div></td>'+
+          '<td><div class="naming-preview-field vd-batch-name-preview"><output data-batch-execution-name aria-label="素材名称">'+api.namingPreviewMarkup(state)+'</output>'+copy+'</div></td>'+
           '<td><output class="naming-preview-field" data-batch-execution-url aria-label="素材URL">'+h(rowAddress(rows[index],defaults.completionDate).url)+'</output></td>'+
-          '<td>'+(versionConfig?versionEditor(version,'vdBatchVersion'+index,d.id+' 版本'):'<input name="version" aria-label="'+h(d.id+' 版本')+'" required maxlength="200" value="'+h(version)+'">')+'</td>'+
+          '<td>'+versionField+'</td>'+
           '<td><input name="completionDate" aria-label="'+h(d.id+' 完成日期')+'" type="date" required value="'+h(defaults.completionDate)+'"></td></tr>';
       };
-      const body='<form id="vdBatchExecutionForm" class="dialog-wide-content vd-visual-execution vd-batch-execution"><div class="vd-batch-execution-scroll"><table class="vd-batch-execution-table"><thead><tr><th>需求名称 / ID</th><th>素材名称</th><th>素材URL</th><th>版本 *</th><th>完成日期 *</th></tr></thead><tbody>'+rows.map(rowMarkup).join('')+'</tbody></table></div>'+executionStatusMenu(menuId,currentStatus)+'</form>';
+      const body='<form id="vdBatchExecutionForm" class="dialog-wide-content vd-visual-execution vd-batch-execution"><div class="vd-batch-execution-scroll"><table class="vd-batch-execution-table"><thead><tr><th>需求名称 / ID</th><th>素材名称</th><th>素材URL</th><th>版本'+(completionVersions?'':' *')+'</th><th>完成日期 *</th></tr></thead><tbody>'+rows.map(rowMarkup).join('')+'</tbody></table></div>'+executionStatusMenu(menuId,currentStatus)+'</form>';
       api.openDialog('批量执行需求','已选择 '+rows.length+' 条需求',body,'批量流转进度状态',()=>showExecutionStatusMenu(menuId));
       const form=$('#vdBatchExecutionForm'),menu=$('#'+menuId),controls=[...form.querySelectorAll('[data-vd-batch-execution-row]')];
       const versionControls=controls.map(control=>control.querySelector('[name="version"]'));
-      const readRow=index=>({version:versionInput.read(versionControls[index]),completionDate:controls[index].querySelector('[name="completionDate"]').value});
+      const readRow=index=>({version:completionVersions?initialVersions[index]:versionInput.read(versionControls[index]),completionDate:controls[index].querySelector('[name="completionDate"]').value});
       const updateRow=index=>{
         const {d,defaults}=rows[index],values=readRow(index),control=controls[index];
         const state=namingState(d,{...values,owner:defaults.owner});
         control.querySelector('[data-batch-execution-name]').innerHTML=api.namingPreviewMarkup(state);
         const copy=control.querySelector('[data-batch-copy-execution-name]');
-        copy.dataset.batchCopyExecutionName=state.name||'';
-        copy.disabled=!state.name;
+        if(copy){copy.dataset.batchCopyExecutionName=state.name||'';copy.disabled=!state.name;}
         control.querySelector('[data-batch-execution-url]').textContent=rowAddress(rows[index],values.completionDate).url;
       };
-      const versionFields=versionConfig?bindMaterialVersionFields(form,controls,index=>{
+      const versionTarget=index=>{
         const {d,defaults,material}=rows[index];
         return executionVersionTarget(d,defaults,material,readRow(index));
-      },updateRow,{automatic:true}):null;
-      if(!versionConfig)form.oninput=event=>{
+      };
+      const versionFields=versionConfig&&!completionVersions?bindMaterialVersionFields(form,controls,versionTarget,updateRow,{automatic:true}):null;
+      if(completionVersions){
+        form.oninput=event=>{if(event.target.name==='completionDate')updateRow(controls.indexOf(event.target.closest('[data-vd-batch-execution-row]')));};
+      }else if(!versionConfig)form.oninput=event=>{
         if(!['version','completionDate'].includes(event.target.name))return;
         const index=controls.indexOf(event.target.closest('[data-vd-batch-execution-row]'));
         if(index<0)return;
@@ -1273,6 +1378,8 @@
           if(media&&d.demandType==='visual-team'&&row.material?.media)input.media=row.material.media;
           M.saveDemandExecution(next,d.id,input,actor,[],namingState,api.demandOnly,versionConfig);
         }))return;
+        const completed=completionVersions&&status==='已完成'?rows.filter(({d})=>d.status!=='已完成').map(({d})=>demand(d.id)):[];
+        if(completed.length){grid.clearSelection();render();confirmCompleted(completed);return;}
         finishBatchDemand('已将 '+selection.length+' 条需求的进度状态更新为「'+M.progressLabel(status)+'」');
       };
     }
@@ -1286,6 +1393,7 @@
       if(!(api.demandOnly?M.currentDemandTypes:M.demandTypes).some(type=>type.value===d.demandType)){api.toast('该需求缺少需求类型，请联系管理员补齐','warning');return;}
       const expectedVersion=window.VisualDemandGridModel.version(d);
       const defaults={...M.visualExecutionDefaults(d,actor),owner:d.owner||''};
+      if(completionVersions)defaults.version=compactVersion(d);
       const mats=materialsFor(id),selected=mats.length===1?mats[0]:mats.find(m=>m.id===d.executionMaterialId);
       const useMedia=media&&d.demandType==='visual-team'&&!reexecuting;
       const urlRequired=!useMedia&&!M.isCompactDemandType(d.demandType);
@@ -1331,11 +1439,13 @@
         if(!manualAddress)url.value=generated(completionDate.value);
         $('#vdExecutionAddressMode').textContent=addressMode();
       };
-      const versionFields=versionConfig?bindMaterialVersionFields(form,[form],()=>executionVersionTarget(d,defaults,
-        mats.find(item=>item.id===form.elements.materialId.value),{completionDate:form.elements.completionDate.value}),update,{automatic:true}):null;
+      const versionTarget=()=>executionVersionTarget(d,defaults,
+        mats.find(item=>item.id===form.elements.materialId.value),{completionDate:form.elements.completionDate.value});
+      const versionFields=versionConfig&&!completionVersions?bindMaterialVersionFields(form,[form],versionTarget,update,{automatic:true}):null;
+      if(completionVersions)bindVersionLookup(form,()=>[versionTarget()]);
       form.oninput=event=>{
         if(event.target.name==='url')manualAddress=true;
-        if(event.target.name==='url'||(!versionConfig&&['completionDate','version'].includes(event.target.name)))update();
+        if(event.target.name==='url'||(!versionFields&&['completionDate','version'].includes(event.target.name)))update();
       };
       if(materialControl&&mats.length>1)form.elements.materialId.addEventListener('change',()=>{
         const target=mats.find(item=>item.id===form.elements.materialId.value);
@@ -1366,6 +1476,7 @@
         });
         if(!(materialControl?await materialControl.save(saveDelivery):saveDelivery()))return;
         api.closeDialog();render();
+        if(completionVersions&&input.status==='已完成'&&d.status!=='已完成'){confirmCompleted([demand(id)]);return;}
         api.toast(reexecuting?'已重新执行需求，进度状态为「'+M.progressLabel(input.status)+'」':input.status===d.status?'执行信息已保存':'进度状态已更新为「'+M.progressLabel(input.status)+'」');
       };
       form.elements.completionDate.focus();
@@ -1395,7 +1506,9 @@
     }
     const field=(name,value,wide=false,empty='—')=>'<div class="detail-field'+(wide?' detail-field-wide':'')+'"><span>'+h(name)+'</span><b>'+h(value||empty)+'</b></div>';
     function baseMarkup(d) {
-      const pairs=[['需求名称',d.title],['需求类型',typeLabel(d.demandType)],['需求 ID',d.id],['需求 SPU',d.spu],['业务渠道',label('businessChannel',d.businessChannel)],['产品级别',label('productLevel',d.productLevel)],['需求来源',label('demandSource',d.demandSource)],['下需时间',d.requestDate],['DDL',d.ddl],['渠道归类',label('channelCategory',d.channelCategory)],['素材格式',label('materialType',d.materialType)],['表达方式',label('expression',d.expression,d.demandType)],['主卖点',label('mainSellingPoint',d.mainSellingPoint)],['辅助卖点',label('secondarySellingPoint',d.secondarySellingPoint)],['场景',label('scene',d.scene)],['模特体型',label('bodyType',d.bodyType)],['素材类型',label('materialCategory',d.materialCategory)],['需求对接人',d.requester],['制作人',d.owner],['优先级',d.priority],['创建时间',d.createdAt]];
+      const direction=tableUpdates&&d.demandType==='visual-team'
+        ?[['需求方向',label('demandDirection',d.demandDirection,d.demandType)]]:[];
+      const pairs=[['需求名称',d.title],['需求类型',typeLabel(d.demandType)],['需求 ID',d.id],['需求 SPU',d.spu],...direction,['业务渠道',label('businessChannel',d.businessChannel)],['产品级别',label('productLevel',d.productLevel)],['需求来源',label('demandSource',d.demandSource)],['下需时间',d.requestDate],['DDL',d.ddl],['渠道归类',label('channelCategory',d.channelCategory)],['素材格式',label('materialType',d.materialType)],['表达方式',label('expression',d.expression,d.demandType)],['主卖点',label('mainSellingPoint',d.mainSellingPoint)],['辅助卖点',label('secondarySellingPoint',d.secondarySellingPoint)],['场景',label('scene',d.scene)],['模特体型',label('bodyType',d.bodyType)],['素材类型',label('materialCategory',d.materialCategory)],['需求对接人',d.requester],['制作人',d.owner],['优先级',d.priority],['创建时间',d.createdAt]];
       return '<section class="detail-section"><h3 class="detail-section-title">需求信息</h3><div class="detail-fields">'+pairs.map(([n,v])=>field(n,v)).join('')+'</div></section><section class="detail-section"><h3 class="detail-section-title">制作与投放说明</h3><div class="detail-fields">'+[['制作要求',d.requirements],['FB 信息',d.fbInfo],['EDM 信息',d.edmInfo]].map(([n,v])=>field(n,v,true)).join('')+'<div class="detail-field detail-field-wide"><span>制作参考</span>'+window.VisualDemandReference.control(d,false)+'</div>'+'</div></section>';
     }
     function deliveryMarkup(d) {
@@ -1408,7 +1521,20 @@
       const nameField='<div class="detail-field detail-field-wide"><span>素材名称</span><b class="vd-copyable-material-name"><span>'+(deliveryName?h(deliveryName):nameState?api.namingPreviewMarkup(nameState):'—')+'</span>'+(deliveryName?'<button type="button" class="table-link vd-copy-material-name" data-vd-copy-material-name="'+h(deliveryName)+'" aria-label="复制素材名称">复制</button>':'')+'</b></div>';
       const urlField='<div class="detail-field detail-field-wide vd-delivery-url"><span>素材URL</span><b>'+(safe?'<a class="table-link" href="'+h(safe)+'" target="_blank" rel="noopener noreferrer">'+h(url)+' ↗</a>':materialAddressMarkup(url))+'</b></div>';
       const cycle=api.demandOnly?demandCycleText(d):info&&info.productionDays!==null?info.productionDays+' 天':'';
-      return (!info?'<p class="vd-delivery-empty">'+(completesOnSubmit(d.demandType)?'暂无交付素材。':'尚未通过「执行需求」填写交付信息。')+'</p>':'')+'<section class="detail-section vd-delivery-summary"><h3 class="detail-section-title">交付素材</h3><div class="detail-fields">'+nameField+(media&&linked?'<div class="detail-field detail-field-wide"><span>素材文件</span>'+media.filesMarkup(linked.media)+'</div>':'')+urlField+field('版本',info?.version)+field(d.demandType===M.influencerDemandType?'帖子编号':'制作人',info?.owner)+field('完成日期',info?.completionDate)+(completesOnSubmit(d.demandType)?'':field('制作周期',cycle,false,api.demandOnly?'':'—'))+'</div></section>';
+      const fileMaterials=media?materialsFor(d.id).filter(material=>media.mediaFiles(material.media).length):[];
+      const fileSections=fileMaterials.map(material=>media.fileSectionMarkup(material.media,{
+        materialId:material.id,label:fileMaterials.length>1?'素材文件 · '+materialName(material,d):'素材文件'
+      })).join('')||(media&&linked&&!linked.deletedAt?field('素材文件','',true):'');
+      return (!info&&!fileMaterials.length?'<p class="vd-delivery-empty">'+(completesOnSubmit(d.demandType)?'暂无交付素材。':'尚未通过「执行需求」填写交付信息。')+'</p>':'')+'<section class="detail-section vd-delivery-summary"><h3 class="detail-section-title">交付素材</h3><div class="detail-fields">'+nameField+fileSections+urlField+field('版本',info?.version)+field(d.demandType===M.influencerDemandType?'帖子编号':'制作人',info?.owner)+field('完成日期',info?.completionDate)+(completesOnSubmit(d.demandType)?'':field('制作周期',cycle,false,api.demandOnly?'':'—'))+'</div></section>';
+    }
+    function connectDeliveryFiles(scope){
+      if(!media)return;
+      media.hydrate(scope);
+      for(const button of scope.querySelectorAll('[data-delivery-package]'))button.onclick=()=>{
+        const material=store.materials.find(item=>item.id===button.dataset.deliveryPackage&&!item.deletedAt);
+        if(!material){api.toast('素材已删除，请刷新后重试','warning');return;}
+        media.downloadPackage(button,material.media,materialName(material,demand(material.demandId)));
+      };
     }
     function detail(id,tab='base') {
       const d=demand(id);if(!d)return;
@@ -1423,6 +1549,7 @@
         if(button.dataset.vdCopyMaterialName)copyMaterialName(button.dataset.vdCopyMaterialName);
         if(button.dataset.vdCopyAddress)copyMaterialAddress(button.dataset.vdCopyAddress);
       };
+      if(tab==='materials')connectDeliveryFiles($('#dialogBody'));
     }
     function uploadMaterialFiles(id) {
       if(!media||!guard('demand:delivery:manage'))return;
@@ -1480,6 +1607,7 @@
       let manualAddress=primary&&d.executionUrlMode?d.executionUrlMode!=='auto':Boolean(originalUrl&&originalUrl!==generated(completionDate));
       const addressMode=()=>manualAddress?'已手动修改，变更完成日期时保留当前地址。':'按规则生成，可手动修改。';
       let preview=materialNaming(material,d,{version,completionDate});
+      const previousName=material.name||preview.name;
       const urlField=materialUrlField('vdMaterialEditUrl',originalUrl,addressMode(),urlRequired,'vdMaterialEditAddressMode');
       const body='<form id="vdMaterialEditForm" class="dialog-wide-content vd-form-grid vd-visual-execution">'+
         (versionConfig?versionEditor(version,'vdMaterialEditVersion'):'<label><span>版本 '+required+'</span><input name="version" required maxlength="200" value="'+h(version)+'"></label>')+
@@ -1502,18 +1630,28 @@
       const form=$('#vdMaterialEditForm'),copyButton=form.querySelector('[data-vd-copy-execution-name]');
       const materialControl=media?media.connect(form.querySelector('[data-material-input]'),{initial:material.media,url:originalUrl,manual:manualAddress,
         allowUpload:!M.materialUploadExpired(material),generate:()=>generated(form.elements.completionDate.value)}):null;
+      const editVersionTarget=()=>({demandId:d.id,materialId:id,
+        nameFor:value=>materialNaming(material,d,{version:value,completionDate:form.elements.completionDate.value}).name});
       const update=()=>{
+        if(completionVersions){
+          const target=editVersionTarget();
+          try {
+            form.elements.version.value=M.completionVersion(store,versionConfig,{
+              demand:d,material,nameFor:target.nameFor,previousName
+            });
+          }catch{form.elements.version.value=version;}
+        }
         preview=materialNaming(material,d,{version:versionInput.read(form.elements.version),completionDate:form.elements.completionDate.value});
         $('#vdMaterialEditName').innerHTML=api.namingPreviewMarkup(preview);
         if(copyButton)copyButton.disabled=!preview.name;
         $('#vdMaterialEditAddressMode').textContent=addressMode();
       };
-      const versionFields=versionConfig?bindMaterialVersionFields(form,[form],()=>({demandId:d.id,materialId:id,
-        nameFor:value=>materialNaming(material,d,{version:value,completionDate:form.elements.completionDate.value}).name}),update):null;
+      const versionFields=versionConfig&&!completionVersions?bindMaterialVersionFields(form,[form],editVersionTarget,update):null;
+      if(completionVersions)bindVersionLookup(form,()=>[editVersionTarget()]);
       form.oninput=event=>{
         if(event.target.name==='url')manualAddress=true;
         if(event.target.name==='completionDate'&&!manualAddress)form.elements.url.value=generated(form.elements.completionDate.value);
-        if(!versionConfig||!['version','completionDate'].includes(event.target.name))update();
+        if(!versionFields||!['version','completionDate'].includes(event.target.name))update();
       };
       form.onclick=event=>{
         if(event.target.closest('[data-vd-regenerate-address]')){manualAddress=false;form.elements.url.value=generated(form.elements.completionDate.value);update();}
@@ -1530,7 +1668,7 @@
       const related=M.activeMaterialAdvertisements(store,id);
       const days=M.productionDays(d?.requestDate,m.deliveredAt||d?.completionDate,api.demandOnly);
       const cycle=api.demandOnly?(days===null?'':days+'天'):(m.productionDays??d?.productionDays??days);
-      const basics=valueField('素材名称',materialName(m,d),true)+valueField('素材ID',m.id)+valueField('需求类型',d?typeLabel(d.demandType):'')+valueField('SPU',combined.spu)+valueField('素材格式',label('materialType',combined.materialType||m.type))+valueField('素材类型',label('materialCategory',combined.materialCategory))+valueField('制作人',m.deliveredBy||d?.executionOwner||d?.owner)+valueField('完成日期',m.deliveredAt||d?.completionDate)+valueField('版本',api.demandOnly?M.materialVersion(m,d):m.version||d?.version)+valueField('制作周期',cycle)+valueField('广告命名数',related.length)+(media?media.fileSectionMarkup(m.media):'')+'<div class="detail-field detail-field-wide"><span>素材URL</span><b>'+materialAddressMarkup(m.url,'')+'</b></div>';
+      const basics=valueField('素材名称',materialName(m,d),true)+valueField('素材ID',m.id)+valueField('需求类型',d?typeLabel(d.demandType):'')+valueField('SPU',combined.spu)+valueField('素材格式',label('materialType',combined.materialType||m.type))+valueField('素材类型',label('materialCategory',combined.materialCategory))+valueField('制作人',m.deliveredBy||d?.executionOwner||d?.owner)+valueField('完成日期',m.deliveredAt||d?.completionDate)+valueField('版本',api.demandOnly?M.materialVersion(m,d):m.version||d?.version)+valueField('制作周期',cycle)+valueField('广告命名数',related.length)+(media?media.fileSectionMarkup(m.media,{materialId:m.id}):'')+'<div class="detail-field detail-field-wide"><span>素材URL</span><b>'+materialAddressMarkup(m.url,'')+'</b></div>';
       const source=valueField('来源需求ID',d?.id||m.demandId)+valueField('来源需求名称',d?.title,true)+valueField('进度状态',d?.status)+G.fields.filter(f=>!['spu','materialType','materialCategory','owner','title','reference'].includes(f.key)).map(f=>valueField(f.label,f.type==='select'?label(f.key,combined[f.key],d?.demandType):combined[f.key],f.type==='long')).join('')+'<div class="detail-field detail-field-wide"><span>制作参考</span>'+window.VisualDemandReference.control(combined,false)+'</div>';
       drawer.innerHTML='<header class="vg-drawer-head"><div><span>素材详情 · '+h(m.id)+'</span><h2>'+h(materialName(m,d))+'</h2></div><button class="text-button" data-material-close aria-label="关闭素材详情">✕</button></header><div class="vg-drawer-content">'+section('素材信息',basics)+section('来源需求与制作内容',source)+section('广告命名',related.length?related.map(n=>valueField(n.id,n.adName||'待补充命名信息',true)).join(''):valueField('广告命名','暂无'))+section('记录信息',valueField('创建时间',m.createdAt)+valueField('更新时间',m.updatedAt)+valueField('创建人',api.demandOnly?M.materialCreator(m,d):m.createdBy)+(media?valueField(materialCleanupTimeLabel,M.materialCleanupDate(m)||'—'):''))+'</div><footer class="vg-drawer-footer"><button class="button secondary" data-material-close>关闭</button></footer>';
       drawer.onclick=e=>{
@@ -1538,11 +1676,9 @@
         const copy=e.target.closest('[data-vd-copy-address]');
         if(copy)copyMaterialAddress(copy.dataset.vdCopyAddress);
         if(e.target.closest('[data-reference-open]'))window.VisualDemandReference.open({enhancedCards:api.visualDemandReferenceCards,record:combined,readonly:true});
-        const packageButton=e.target.closest('[data-delivery-package]');
-        if(packageButton)media.downloadPackage(packageButton,store.materials.find(item=>item.id===id)?.media,materialName(m,d));
       };
       if(!drawer.open)drawer.showModal();
-      media?.hydrate(drawer);
+      connectDeliveryFiles(drawer);
     }
     const fieldLabel=(label,required=false)=>'<span>'+h(label)+(required?' <em class="required-mark" aria-label="必填">*</em>':'')+'</span>';
     const namingInput=(name,label,value='',required=false,type='text',limit=200,placeholder='')=>'<label>'+fieldLabel(label,required)+'<input name="'+name+'" type="'+type+'" '+(type==='text'?'maxlength="'+limit+'" ':'')+(required?'required ':'')+'value="'+h(value??'')+'" placeholder="'+h(placeholder)+'"></label>';
@@ -1553,7 +1689,7 @@
       try{
         const options=api.fetchLandingPageOptions?await api.fetchLandingPageOptions():api.adOptions('landingPage');
         if(!Array.isArray(options))throw new Error('落地页接口返回的数据无效。');
-        fetchedLandingPages=options.filter(option=>option?.enabled!==false).map(option=>typeof option==='string'?option:option?.label);
+        fetchedLandingPages=options.filter(option=>option?.enabled!==false).map(option=>typeof option==='string'?option:option?.landing_page_path??option?.label);
         return true;
       }catch(error){
         api.toast(error.message||'无法获取落地页选项，请重试。','warning');
@@ -1564,12 +1700,13 @@
       const values=fetchedLandingPages||api.adOptions('landingPage').map(option=>option.label);
       return [...new Set(values.map(value=>String(value??'').trim()).filter(value=>value&&value.length<=200))];
     }
-    function landingPageField(value) {
+    function landingPageField(value,showSourceHelp=false) {
       if(!api.searchableLandingPage)return namingInput('landingPage','落地页',value,true,'text',200,'输入落地页');
       const selected=String(value??'').trim();
       const values=landingPageOptions();
       if(selected&&!values.includes(selected))values.push(selected);
-      return '<div class="vd-account-field vd-landing-field">'+fieldLabel('落地页',true)+
+      const sourceHelp=showSourceHelp?window.visualDemandHelpIcon('data-vd-landing-help','source','落地页数据来源'):'';
+      return '<div class="vd-account-field vd-landing-field"><div>'+fieldLabel('落地页',true)+sourceHelp+'</div>'+
         '<select name="landingPage" data-vd-landing-select aria-label="落地页" required>'+options(values,selected,'请选择落地页')+'</select>'+
         '<small id="vdLandingPageError" class="vd-warning" role="status" hidden>请选择落地页</small></div>';
     }
@@ -1587,7 +1724,7 @@
       if(!select)return;
       api.enhanceDemandSearchableSelects(form,{
         selector:'[data-vd-landing-select]',fieldLabel:'落地页',
-        emptyMessage:'暂无可选落地页，请在「配置与规则」中添加。'
+        emptyMessage:'暂无可选落地页。'
       });
       const picker=select.closest('.demand-search-select'),trigger=picker.querySelector('summary');
       const error=form.querySelector('#vdLandingPageError');
@@ -1643,15 +1780,15 @@
       if(error&&!form.elements.adAccountId.value){error.hidden=false;form.querySelector('.vd-account-picker summary').focus();return false;}
       return true;
     }
-    function metaFields(n={}) {
+    function metaFields(n={}, {showLandingSource=false}={}) {
       const withHistory=(field,value)=>{const values=api.adOptions(field).slice();if(value&&!values.some(o=>o.value===value))values.push({value,label:label(field,value)});return values;};
       return namingSelect('adPage','投放主页',withHistory('adPage',n.adPage),n.adPage)+namingSelect('materialSource','素材来源',withHistory('adMaterialSource',n.materialSource),n.materialSource)+
-        landingPageField(n.landingPage)+namingSelect('promoter','推广人',promoterOptions(),n.promoter)+accountField(M.META_ADS,n)+namingInput('adId',metaAdIdLabel,n.adId,false,'text',200,'选填');
+        landingPageField(n.landingPage,showLandingSource)+namingSelect('promoter','推广人',promoterOptions(),n.promoter)+accountField(M.META_ADS,n)+namingInput('adId',metaAdIdLabel,n.adId,false,'text',200,'选填');
     }
-    function googleFields(n={}, {materialUrlRequired=true}={}) {
+    function googleFields(n={}, {materialUrlRequired=true,showLandingSource=false}={}) {
       const deliveryFields=namingInput('adCreatedAt',googleDateLabel,M.dateValue(n.adCreatedAt||M.now()),true,'date')+
         (tableUpdates?'':namingInput('materialUrl','素材URL',n.materialUrl,materialUrlRequired,'text',2048,materialUrlRequired?'输入素材URL':'输入素材URL（选填）'));
-      return landingPageField(n.landingPage)+namingSelect('promoter','推广人',promoterOptions(),n.promoter)+
+      return landingPageField(n.landingPage,showLandingSource)+namingSelect('promoter','推广人',promoterOptions(),n.promoter)+
         deliveryFields+accountField(M.GOOGLE_ADS,n)+namingInput('adId','广告ID',n.adId,false,'text',200,'选填');
     }
     const readNamingInput=form=>Object.fromEntries(new FormData(form));
@@ -1663,7 +1800,7 @@
       const selected=materialFiltered().filter(r=>materialSelection.has(r.material.id));if(!selected.length)return;
       const ids=selected.map(r=>r.material.id);
       const platformField='<label class="vd-form-full">'+fieldLabel('投放平台',true)+'<input name="platform" value="'+M.META_ADS+'" readonly></label>';
-      api.openDialog('批量创建广告命名','已选择 '+ids.length+' 份素材','<form id="vdBatchNamingForm" class="dialog-wide-content vd-form-grid vd-ad-naming-form"><p class="vd-form-full vd-type-help">落地页、推广人等信息将应用到所有选中素材，标 * 的字段必填。</p>'+platformField+'<div id="vdNamingPlatformFields" class="vd-platform-form-fields">'+metaFields({promoter:actor})+'</div><section class="vd-form-full vd-batch-naming-preview"><h3 class="vd-rule-label">广告命名预览'+ruleIcon('meta')+'</h3><div id="vdBatchNamingPreview" data-runtime-copy></div></section></form>','创建 '+ids.length+' 条广告命名',()=>{
+      api.openDialog('批量创建广告命名','已选择 '+ids.length+' 份素材','<form id="vdBatchNamingForm" class="dialog-wide-content vd-form-grid vd-ad-naming-form"><p class="vd-form-full vd-type-help">落地页、推广人等信息将应用到所有选中素材，标 * 的字段必填。</p>'+platformField+'<div id="vdNamingPlatformFields" class="vd-platform-form-fields">'+metaFields({promoter:actor},{showLandingSource:true})+'</div><section class="vd-form-full vd-batch-naming-preview"><h3 class="vd-rule-label">广告命名预览'+ruleIcon('meta')+'</h3><div id="vdBatchNamingPreview" data-runtime-copy></div></section></form>','创建 '+ids.length+' 条广告命名',()=>{
         const form=$('#vdBatchNamingForm');if(!validateNamingForm(form))return;
         const input=readNamingInput(form);
         if(!commit(()=>{store=readLatestBusiness();M.createAdvertisingNamings(store,ids,input,actor,namingConfig());}))return;
@@ -1711,7 +1848,7 @@
       const createClass=generatesName?' vd-google-ad-create':'';
       const materialUrlRequired=M.googleAdRequiresMaterialUrl(existing?.materialId,existing?.materialUrl);
       api.openDialog(existing?'编辑 Google Ads 广告命名':'新增 Google Ads 广告命名','广告账户：'+account.label+' · '+account.value,'<form id="vdGoogleNamingForm" class="dialog-wide-content vd-form-grid vd-ad-naming-form'+createClass+'">'+platformField+nameField+
-        detailFields+googleFields(n,{materialUrlRequired})+preview+'</form>',existing?'保存命名':'新增',()=>{
+        detailFields+googleFields(n,{materialUrlRequired,showLandingSource:!existing})+preview+'</form>',existing?'保存命名':'新增',()=>{
         const form=$('#vdGoogleNamingForm');if(!validateNamingForm(form))return;
         const data=new FormData(form),input={...Object.fromEntries(data),platform:M.GOOGLE_ADS,id:existing?.id};
         if(tableUpdates)input.materialVersion=versionInput.read(form.elements.materialVersion);
@@ -1930,15 +2067,63 @@
     });
     root.addEventListener('submit',event=>{if(event.target.id==='vdMaterialFilter'){event.preventDefault();applyMaterialFilters();return;}if(event.target.id==='vdAdvertisingFilter'){event.preventDefault();applyAdFilters();return;}if(event.target.id!=='vdFilterForm')return;event.preventDefault();applyFilters();});
 
-    window.addEventListener('storage',event=>{if(event.key!==KEY||!event.newValue)return;try{const incoming=JSON.parse(event.newValue);if(incoming.version===1&&['demands','materials','namings','batches'].every(k=>Array.isArray(incoming[k]))){M.normalizeProgressStore(incoming,unifiedProgress);M.normalizeAdvertisingRelations(incoming);window.VisualDemandGridModel.normalizeDraftOwnership(incoming,api.users);if(media){const cleaned=new Set(incoming.materials.flatMap(m=>media.mediaFiles(m.media).filter(file=>file.cleanedAt).map(file=>file.id)));media.invalidateCleanedPreviews(cleaned);}store=incoming;if(grid?.isEditing())grid.onExternal();else render();}}catch{api.toast('其他页面的记录更新无法读取，请保留当前数据','warning');}});
-    grid=window.createVisualDemandGrid({api,M,root,h,storageKey:KEY,materialMedia:media,materialUrlField,namingRules,versionConfig,compactVersion,versionLookupButton,bindVersionLookup,copyMaterialName,getStore:()=>store,replaceStore:value=>{store=value;},persistBusiness,render,filtered,demandTypeLabel:typeLabel,getDemandType:()=>demandTypeTab||filters.demandType||'all',setDemandType:type=>{if(api.demandOnly)switchDemandType(type);else filters.demandType=type==='all'?'':type;},formMarkup:businessDemandForm,deliveryMarkup,deliveryMaterials,openDeliveryMaterial,openPartnershipLogs:partnershipImport?openPartnershipLogs:null,executionMaterialAddress,getHiddenColumns:()=>hiddenColumns,setHiddenColumns,getColumnLayout:()=>columnLayout,setColumnLayout,execute:executeDemand,batchAssign:batchAssignProducer,batchExecute:batchExecuteDemand});
+    window.addEventListener('storage',event=>{if(event.key!==KEY||!event.newValue)return;try{const incoming=JSON.parse(event.newValue);if(incoming.version===1&&['demands','materials','namings','batches'].every(k=>Array.isArray(incoming[k]))){M.normalizeProgressStore(incoming,unifiedProgress,completionVersions);M.normalizeAdvertisingRelations(incoming);window.VisualDemandGridModel.normalizeDraftOwnership(incoming,api.users);if(media){const cleaned=new Set(incoming.materials.flatMap(m=>media.mediaFiles(m.media).filter(file=>file.cleanedAt).map(file=>file.id)));media.invalidateCleanedPreviews(cleaned);}store=incoming;if(grid?.isEditing())grid.onExternal();else render();}}catch{api.toast('其他页面的记录更新无法读取，请保留当前数据','warning');}});
+    grid=window.createVisualDemandGrid({api,M,root,h,storageKey:KEY,materialMedia:media,materialUrlField,namingRules,versionConfig,compactVersion,versionEditor,versionLookupButton,bindVersionLookup,copyMaterialName,confirmCompleted,getStore:()=>store,replaceStore:value=>{store=value;},persistBusiness,render,filtered,demandTypeLabel:typeLabel,getDemandType:()=>demandTypeTab||filters.demandType||'all',setDemandType:type=>{if(api.demandOnly)switchDemandType(type);else filters.demandType=type==='all'?'':type;},formMarkup:businessDemandForm,deliveryMarkup,connectDeliveryFiles,deliveryMaterials,openDeliveryMaterial,openPartnershipLogs:partnershipImport?openPartnershipLogs:null,executionMaterialAddress,getHiddenColumns:()=>hiddenColumns,setHiddenColumns,getColumnLayout:()=>columnLayout,setColumnLayout,execute:executeDemand,batchAssign:batchAssignProducer,batchExecute:batchExecuteDemand});
     render();
-    api.wecom?.startSchedule(()=>readLatestBusiness().demands);
+    api.wecom?.startSchedule(readLatestBusiness);
     if(media){
       document.addEventListener('visibilitychange',()=>{if(!document.hidden)runMaterialCleanup();});
       runMaterialCleanup();
     }
-    return {render,finishEditing:()=>grid.finishEdit(),weeklyDemandRecords,weeklySpuInventory,createWeeklyDemandDrafts,openWeeklyDemand};
+    function productionCandidates(){
+      if(!api.productionDemo)return [];
+      return readLatestBusiness().demands.filter(d=>d.demandType==='visual-team'&&!d.deletedAt&&['待制作','制作中'].includes(M.demandProgressStatus(d))&&d.owner&&(['VID','视频'].includes(d.materialType)||['VID','视频'].includes(api.optionLabel('materialType',d.materialType,d.demandType)))).map(d=>({id:d.id,title:d.title,spu:d.spu,owner:d.owner,status:d.status,requirements:d.requirements,mainSellingPoint:d.mainSellingPoint}));
+    }
+    function ensureProductionSample(){
+      if(!api.productionDemo)return null;
+      const id='VR-AI-DEMO-SAMPLE-V2';
+      let sample=readLatestBusiness().demands.find(d=>d.id===id);
+      if(sample)return sample;
+      const date=new Date().toLocaleDateString('sv-SE');
+      const option=(field,code)=>api.adOptions(field,'visual-team').find(o=>o.value===code||o.label===code)?.value||code;
+      const template=store.demands.find(row=>row.demandType==='visual-team'&&row.owner&&!row.deletedAt);
+      sample={id,title:'[AI演示] 黑色圆领T恤 · 弹力卖点短视频',spu:'FI-20250621',demandType:'visual-team',status:'待制作',submissionState:'submitted',owner:template?.owner||actor,requester:actor,requestDate:date,ddl:date,priority:'P1',materialType:option('materialType','VID'),businessChannel:template?.businessChannel||'DTC',channelCategory:template?.channelCategory||'Paid Social',expression:option('expression','AI-MP'),scene:option('scene','都市通勤'),materialCategory:option('materialCategory','UGC'),mainSellingPoint:'高弹力面料，活动不受限',requirements:'保持商品颜色、版型及面料真实，突出日常穿着舒适与弹力。',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),source:{system:'AI_DEMO'},logs:[]};
+      if(!commit(()=>{store=readLatestBusiness();store.demands.unshift(sample);}))return null;
+      return sample;
+    }
+    function deliverProduction(task,url){
+      if(!api.productionDemo||!guard('demand:manage')||!guard('demand:delivery:manage'))return null;
+      let result=null;
+      if(!commit(()=>{
+        store=readLatestBusiness();
+        let d=store.demands.find(row=>row.id===task.demandId);
+        const date=new Date().toLocaleDateString('sv-SE');
+        if(!task.demandId){
+          const id='VR-AI-DEMO-'+task.id;
+          d=store.demands.find(row=>row.id===id);
+          if(!d){
+            const option=(field,code)=>api.adOptions(field,'visual-team').find(o=>o.value===code||api.optionCode(field,o.value)===code)?.value||code;
+            const template=store.demands.find(row=>row.demandType==='visual-team'&&row.owner&&!row.deletedAt);
+            d={id,title:'[AI演示] '+task.name,spu:task.spu,demandType:'visual-team',status:'待制作',submissionState:'submitted',owner:template?.owner||actor,requester:actor,requestDate:date,ddl:date,priority:'P1',materialType:option('materialType','VID'),businessChannel:template?.businessChannel||'DTC',channelCategory:template?.channelCategory||'Paid Social',expression:option('expression','AI-MP'),scene:option('scene','都市通勤'),materialCategory:option('materialCategory','UGC'),mainSellingPoint:task.selling,requirements:'V2.0.0 模拟交付；仅分镜预览，不含实际视频文件。',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),source:{system:'AI_DEMO'},logs:[]};
+            store.demands.unshift(d);
+          }
+        }
+        if(!d||d.deletedAt||d.status==='已完成'||!M.canExecuteDemand(d)||!d.owner)throw new Error('需求状态已变化，不能交付。');
+        if(store.materials.some(m=>m.demandId===d.id&&!m.deletedAt))throw new Error('需求已有关联素材，不能重复交付。');
+        d.executionMethod='AI 制作';
+        let version=1;
+        while(version<100&&store.materials.some(m=>!m.deletedAt&&m.name===namingState(d,{owner:d.owner,completionDate:date,version:'V'+version}).name))version++;
+        const saved=M.saveDemandExecution(store,d.id,{status:'已完成',completionDate:date,version:'V'+version,url,urlMode:'manual'},actor,[],namingState,true,versionConfig);
+        if(!saved.material)throw new Error('未创建交付素材。');
+        saved.material.sourceType='AI 制作';
+        saved.material.source={system:'AI_DEMO',taskId:task.id,simulated:true};
+        saved.material.name=saved.material.name||'[AI演示] '+task.name;
+        saved.demand.executionMaterialName=saved.material.name;
+        result={demandId:d.id,materialId:saved.material.id,name:saved.material.name};
+      }))return null;
+      return result;
+    }
+    return {render,finishEditing:()=>grid.finishEdit(),weeklyDemandRecords,weeklySpuInventory,createWeeklyDemandDrafts,openWeeklyDemand,productionCandidates,ensureProductionSample,deliverProduction};
   };
 })();
 

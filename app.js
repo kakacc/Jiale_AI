@@ -5,23 +5,28 @@ window.aiMaterialPrototypeReady = (async () => {
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const currentPrototypeVersion = '1.2.0';
-  const nextPrototypeVersion = '1.3.0';
+  const annotatedPrototypeVersion = '1.2.0';
+  const currentPrototypeVersion = '1.3.0';
+  const aiProductionPrototypeVersion = '2.0.0';
+  let productionDemoUI = null;
   const testingPrototypeVersion = '1.0.1'; // Keep the existing V1.1.0 URL and storage scope.
   const historicalPrototypeVersion = '1.0.0';
   const managementRoutes = {'#/permission/department':'departments','#/permission/user':'users','#/permission/menu':'menus'};
   const managementViews = Object.values(managementRoutes);
   const requestedPrototypeVersion = new URLSearchParams(location.search).get('version');
+  const annotationExport = document.documentElement.hasAttribute('data-annotation-export');
   const historicalPrototype = requestedPrototypeVersion === historicalPrototypeVersion
     || (!requestedPrototypeVersion && Object.hasOwn(managementRoutes, location.hash));
-  let prototypeVersion = currentPrototypeVersion;
+  let prototypeVersion = !requestedPrototypeVersion&&annotationExport ? annotatedPrototypeVersion : currentPrototypeVersion;
   if (historicalPrototype) prototypeVersion = historicalPrototypeVersion;
   else if ([testingPrototypeVersion, '1.1.0'].includes(requestedPrototypeVersion)) prototypeVersion = testingPrototypeVersion;
-  else if (requestedPrototypeVersion === nextPrototypeVersion) prototypeVersion = nextPrototypeVersion;
-  const previewToolsDisabled = prototypeVersion === nextPrototypeVersion;
-  const splitDemandNavigation = prototypeVersion === currentPrototypeVersion || previewToolsDisabled;
-  const annotationExport = document.documentElement.hasAttribute('data-annotation-export');
-  const useAnnotationPreview = prototypeVersion === currentPrototypeVersion
+  else if (requestedPrototypeVersion === annotatedPrototypeVersion) prototypeVersion = annotatedPrototypeVersion;
+  else if (requestedPrototypeVersion === aiProductionPrototypeVersion) prototypeVersion = aiProductionPrototypeVersion;
+  const productionDemo = prototypeVersion === aiProductionPrototypeVersion;
+  const enhancedDemandFeatures = prototypeVersion === currentPrototypeVersion || productionDemo;
+  const previewToolsDisabled = enhancedDemandFeatures;
+  const splitDemandNavigation = prototypeVersion === annotatedPrototypeVersion || previewToolsDisabled;
+  const useAnnotationPreview = prototypeVersion === annotatedPrototypeVersion
     && (annotationExport || typeof window.startPrototypeAnnotationPreview === 'function');
   if (previewToolsDisabled || useAnnotationPreview) {
     document.body.classList.add(previewToolsDisabled ? 'prototype-without-preview-tools' : 'annotation-preview');
@@ -34,11 +39,11 @@ window.aiMaterialPrototypeReady = (async () => {
   function prototypeDemandStorageKey(legacyKey, scope = '') {
     const suffix = scope ? `:${scope}` : '';
     if (historicalPrototype) return legacyKey + suffix;
-    const storageVersion = prototypeVersion;
+    const storageVersion = productionDemo && new URLSearchParams(location.search).has('demoTest') ? '2.0.0-test-'+String(new URLSearchParams(location.search).get('demoTest')).replace(/[^a-zA-Z0-9_-]/g,'') : prototypeVersion;
     const key = `${legacyKey}:${storageVersion}${suffix}`;
     try {
       if (localStorage.getItem(key) === null) {
-        const previous = (previewToolsDisabled ? localStorage.getItem(`${legacyKey}:${currentPrototypeVersion}${suffix}`) : null)
+        const previous = (productionDemo ? localStorage.getItem(`${legacyKey}:${currentPrototypeVersion}${suffix}`) : null) ?? (previewToolsDisabled ? localStorage.getItem(`${legacyKey}:${annotatedPrototypeVersion}${suffix}`) : null)
           ?? (splitDemandNavigation ? localStorage.getItem(`${legacyKey}:${testingPrototypeVersion}${suffix}`) : null)
           ?? localStorage.getItem(legacyKey + suffix);
         if (previous !== null) localStorage.setItem(key, previous);
@@ -231,7 +236,7 @@ window.aiMaterialPrototypeReady = (async () => {
     return value;
   }
 
-  const viewNames = { workbench:'工作台', demands:'视觉需求', weeklyMaterialPlan:'周度素材计划', demandRecords:'视觉需求', demandMaterials:'素材', demandAdvertising:'广告命名', materialDemandSettings:'配置与规则', workspace:'新建任务', tasks:'任务与消耗', assets:'素材库', templates:'原型库', usage:'用量统计', permissions:'节点权限', departments:'部门管理', users:'用户管理', menus:'菜单管理' };
+  const viewNames = { v2Jobs:'生产任务',v2Create:'新建生产任务',v2Assets:'资产管理',v2Experience:'经验管理',v2Models:'模型配置',v2Costs:'调用与消耗', workbench:'工作台', demands:'视觉需求', weeklyMaterialPlan:'周度素材计划', demandRecords:'视觉需求', demandMaterials:'素材', demandAdvertising:'广告命名', materialDemandSettings:'配置与规则', workspace:'新建任务', tasks:'任务与消耗', assets:'素材库', templates:'原型库', usage:'用量统计', permissions:'节点权限', departments:'部门管理', users:'用户管理', menus:'菜单管理' };
   let departmentManager = null;
   let userManager = null;
   let menuManager = null;
@@ -808,7 +813,7 @@ window.aiMaterialPrototypeReady = (async () => {
     {key:'demand', label:'视觉需求', fields:historicalPrototype
       ? [...commonDemandOptionFields.slice(0,5),'expression',...commonDemandOptionFields.slice(5)]
       : demandOptionTypeTabs.flatMap(({value}) => demandOptionFieldsForType(value))},
-    {key:'advertising', label:'广告命名', fields:['adPage','adMaterialSource','campaignType','sublevelType',...(prototypeVersion===nextPrototypeVersion?['landingPage']:[])]}
+    {key:'advertising', label:'广告命名', fields:['adPage','adMaterialSource','campaignType','sublevelType',...(enhancedDemandFeatures?['landingPage']:[])]}
   ];
   const demandOptionIdentityOverrides = {
     'businessChannel:其它':{ id:'OTHER', label:'其它' },
@@ -2913,6 +2918,7 @@ window.aiMaterialPrototypeReady = (async () => {
   }
   function showView(name, edition) {
     if (!historicalPrototype && managementViews.includes(name)) return;
+    if (name.startsWith('v2') && !productionDemo) return;
     if (!splitDemandNavigation && currentDemandViews.includes(name)) return;
     if (activeView === 'materialDemandSettings' && name !== activeView && wecom?.hasChanges()) {
       return confirmWecomNavigation(() => showView(name, edition));
@@ -2954,6 +2960,7 @@ window.aiMaterialPrototypeReady = (async () => {
     $('#togglePermissionManagement').classList.toggle('active-parent', isManagementView);
     $$('.ai-nav-toggle').forEach(button => button.classList.toggle('active-parent', !isManagementView && button.closest('[data-ai-edition]')?.dataset.aiEdition === activeAiEdition));
     scrollBusinessCanvasTop();
+    if (activeView.startsWith('v2')) productionDemoUI?.render(activeView);
     if (activeView === 'workbench') renderWorkbench();
     if (activeView === 'demands' && !demandUnavailable) renderVisualDemands();
     if (Object.hasOwn(demandRecordTabs, activeView)) visualDemandRecordsManager?.render(splitDemandNavigation ? demandRecordTabs[activeView] : undefined);
@@ -2980,10 +2987,10 @@ window.aiMaterialPrototypeReady = (async () => {
     }
   }
   function aiEditionLabel(edition = activeAiEdition) {
-    return { phase1:'AI素材（P1）', full:'AI素材（P2）', main:splitDemandNavigation ? '素材需求' : 'AI素材' }[edition] || 'AI素材';
+    return {v2Production:'AI素材生产',v2Assets:'素材资产',v2Experience:'生产经验',v2Models:'模型与消耗', phase1:'AI素材（P1）', full:'AI素材（P2）', main:splitDemandNavigation ? '素材需求' : 'AI素材' }[edition] || 'AI素材';
   }
   function setAiEdition(edition) {
-    activeAiEdition = ['phase1','full','main'].includes(edition) ? edition : 'full';
+    activeAiEdition = ['phase1','full','main','v2Production','v2Assets','v2Experience','v2Models'].includes(edition) ? edition : 'full';
     const label = aiEditionLabel();
     document.body.classList.toggle('ai-edition-phase1', activeAiEdition === 'phase1');
     $('#breadcrumbModule').textContent = label;
@@ -4019,6 +4026,12 @@ window.aiMaterialPrototypeReady = (async () => {
       return !Array.isArray(scope) || !scope.length || scope.includes(businessChannelId);
     });
   }
+  function fetchAdvertisingLandingPages() {
+    const provider = window.aiMaterialApi;
+    if (typeof provider?.listLandingPages === 'function') return provider.listLandingPages();
+    const examples = ['/collections/all', '/collections/new-arrivals', '/products/sample-product', '/pages/about-us'];
+    return [...demandOptionsFor('landingPage'), ...examples];
+  }
   function demandOptionMarkup(field, selected = '', businessChannel = '', includeAll = false, demandType) {
     const available = demandOptionsFor(field, businessChannel, demandType);
     const selectedId = normalizeDemandOptionSelection(field, selected, demandType);
@@ -4457,7 +4470,7 @@ window.aiMaterialPrototypeReady = (async () => {
       renderVisualDemands(); renderAssets($('#assetSearch')?.value.trim() || ''); visualDemandRecordsManager?.render(); toast('维度选项值已保存，存量显示已同步');
     }
     if(host){
-      host.innerHTML=markup+'<div class="material-settings-footer"><button type="button" class="button primary" data-save-demand-options>保存配置</button></div>';
+      host.innerHTML=markup+'<div class="material-settings-footer"><button type="button" class="button primary" data-save-demand-options>保存</button></div>';
       $('[data-save-demand-options]',host).addEventListener('click',saveConfig);
     }else{
       openDialog('配置维度选项值','删除选项后保留已有记录的显示，修改会同步到相关模块。',markup,'保存配置',saveConfig);
@@ -7812,14 +7825,14 @@ window.aiMaterialPrototypeReady = (async () => {
       influencerAccount:demand.influencerAccount,
       version:execution.version ?? demand.version ?? 'V1'
     }];
-    const includeInfluencerAccount=prototypeVersion===nextPrototypeVersion&&demand.demandType===window.VisualDemandRecordsModel.influencerDemandType;
+    const includeInfluencerAccount=enhancedDemandFeatures&&demand.demandType===window.VisualDemandRecordsModel.influencerDemandType;
     return assetNamingState(row,{producerLabel:usesPostNumber?'帖子编号':'制作人',dateLabel:'完成日期',requireProductionInfo:true,demandType:demand.demandType,includeInfluencerAccount});
   }
   const openDemandRecordTab = splitDemandNavigation
     ? tab => showView(Object.keys(demandRecordTabs).find(view => demandRecordTabs[view] === tab)) : null;
-  wecom = prototypeVersion===nextPrototypeVersion
-    ? window.VisualDemandWecom.create({toast,escapeHtml,users:platformUserDirectory}) : null;
-  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,demandOnly:!historicalPrototype,materialUpload:prototypeVersion===nextPrototypeVersion,copyQuantity:prototypeVersion===nextPrototypeVersion,searchableLandingPage:prototypeVersion===nextPrototypeVersion,metaAdIdBackfill:prototypeVersion===nextPrototypeVersion,influencerAccountNaming:prototypeVersion===nextPrototypeVersion,partnershipPostImport:prototypeVersion===nextPrototypeVersion,compactDemandBulkDelete:prototypeVersion===nextPrototypeVersion,materialAdCounts:prototypeVersion===nextPrototypeVersion,uniqueInfluencerPostNumber:prototypeVersion===nextPrototypeVersion,visualDemandFileImport:prototypeVersion===nextPrototypeVersion,visualDemandColumnLayout:prototypeVersion===nextPrototypeVersion,visualDemandReferenceCards:prototypeVersion===nextPrototypeVersion,visualDemandTableTools:prototypeVersion===nextPrototypeVersion,materialVersionIncrement:prototypeVersion===nextPrototypeVersion,visualDemandTypedBatch:prototypeVersion===nextPrototypeVersion,materialTableUpdates:prototypeVersion===nextPrototypeVersion,fetchLandingPageOptions:()=>window.aiMaterialApi?.listLandingPages?.()??demandOptionsFor('landingPage','',undefined),compactDeliveryEditing:prototypeVersion===nextPrototypeVersion,wecom,enhanceDemandSearchableSelects,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab,openWeeklyPlan:(planId,rowId)=>weeklyMaterialPlan?.openLinkedRow(planId,rowId,()=>showView('weeklyMaterialPlan'))});
+  wecom = enhancedDemandFeatures
+    ? window.VisualDemandWecom.create({toast,escapeHtml,users:platformUserDirectory,weeklyInventory:prototypeVersion===currentPrototypeVersion}) : null;
+  visualDemandRecordsManager = window.createVisualDemandRecords({openDialog,closeDialog,toast,escapeHtml,currentUser:currentUserContext,users:platformUserDirectory,seedDemands:visualDemands,formMarkup:demandFormMarkup,readForm:readDemandForm,bindForm:bindDemandFormDependencies,optionLabel:demandOptionDisplayValue,materialNamingState:demandRecordMaterialNaming,namingPreviewMarkup,adOptions:(field,demandType)=>demandOptionsFor(field,'',demandType).map(option=>({value:option.id,label:option.label})),adOptionValue:advertisingOptionValue,optionCode:normalizeDemandOptionSelection,producerInitials:assetProducerInitials,openOptions:openDemandOptionManager,completionVersions:prototypeVersion===currentPrototypeVersion,demandOnly:!historicalPrototype,productionDemo,openAiProduction:id=>productionDemoUI?.startFromDemand(id),materialUpload:enhancedDemandFeatures,copyQuantity:enhancedDemandFeatures,searchableLandingPage:enhancedDemandFeatures,metaAdIdBackfill:enhancedDemandFeatures,influencerAccountNaming:enhancedDemandFeatures,partnershipPostImport:enhancedDemandFeatures,compactDemandBulkDelete:enhancedDemandFeatures,materialAdCounts:enhancedDemandFeatures,uniqueInfluencerPostNumber:enhancedDemandFeatures,visualDemandFileImport:enhancedDemandFeatures,visualDemandColumnLayout:enhancedDemandFeatures,visualDemandReferenceCards:enhancedDemandFeatures,visualDemandTableTools:enhancedDemandFeatures,materialVersionIncrement:enhancedDemandFeatures,visualDemandTypedBatch:enhancedDemandFeatures,materialTableUpdates:enhancedDemandFeatures,fetchLandingPageOptions:fetchAdvertisingLandingPages,compactDeliveryEditing:enhancedDemandFeatures,wecom,enhanceDemandSearchableSelects,storageKey:prototypeDemandStorageKey,openTab:openDemandRecordTab,openWeeklyPlan:(planId,rowId)=>weeklyMaterialPlan?.openLinkedRow(planId,rowId,()=>showView('weeklyMaterialPlan'))});
   const mainMenuTitle = $('[data-editor-record-key="ai-main-menu-title-v1"]');
   mainMenuTitle.textContent = aiEditionLabel('main');
   if (splitDemandNavigation) mainMenuTitle.dataset.editorRecordKey = 'material-demands-menu-title-v120';
@@ -7835,6 +7848,7 @@ window.aiMaterialPrototypeReady = (async () => {
       openDialog, closeDialog, toast, escapeHtml,
       currentUser:currentUserContext, visualDemands:visualDemandRecordsManager,
       scopeStorage:previewToolsDisabled?prototypeDemandStorageKey:undefined,
+      useStageSnapshotHelp:[annotatedPrototypeVersion,currentPrototypeVersion].includes(prototypeVersion),
       testMaterialOptions:()=>demandOptionsFor('materialCategory'),
       resolveTestMaterial:id=>currentDemandOption('materialCategory',id)
     });
@@ -7858,7 +7872,7 @@ window.aiMaterialPrototypeReady = (async () => {
       commitSpecEditor();
       if (prototypeMode === 'spec' && specDirty && !saveSpecs(true)) return;
       const url = new URL(location.href);
-      if (nextVersion === currentPrototypeVersion) url.searchParams.delete('version');
+      if (nextVersion === currentPrototypeVersion&&!annotationExport) url.searchParams.delete('version');
       else url.searchParams.set('version', nextVersion);
       url.hash = '';
       location.assign(url.href);
@@ -7873,7 +7887,14 @@ window.aiMaterialPrototypeReady = (async () => {
     return true;
   };
   window.addEventListener('hashchange',openManagementRoute);
-  if (!openManagementRoute()) showView('demandRecords');
+  if (productionDemo) {
+    $$('.v2-only').forEach(group => {group.hidden=false;});
+    document.querySelector('.sidebar-editions').hidden=true;
+    const group = $('[data-ai-edition="v2Production"]');
+    if (!group.classList.contains('open')) $('.ai-nav-toggle',group).click();
+    productionDemoUI=window.AIProductionV2.create({showView,toast,demands:visualDemandRecordsManager,openDialog,closeDialog});
+    productionDemoUI.openInitial();
+  } else if (!openManagementRoute()) showView('demandRecords');
 
   function setupAnnotationEditor() {
     const tabAttributes = [

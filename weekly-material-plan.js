@@ -30,7 +30,7 @@
           <td><input type="checkbox" name="enabled-${h(id)}"${enabled?' checked':''} aria-label="启用 ${h(label||'新等级')}"></td>
           <td>${unsaved?`<button type="button" class="text-button" data-weekly-grade-remove="${h(id)}">移除</button>`:'—'}</td>
         </tr>`).join('')}</tbody></table></div>
-        <div class="weekly-rule-footer"><p>保存后应用于未提交计划。已提交计划使用提交时的规则。</p><button type="submit" class="button primary">保存规则</button></div>
+        <div class="material-settings-footer weekly-rule-footer"><p>保存后应用于未提交计划。已提交计划使用提交时的规则。</p><button type="submit" class="button primary">保存</button></div>
       </form>`;
     }
     function capture(form) {
@@ -69,7 +69,7 @@
     render();
   };
 
-  window.createWeeklyMaterialPlan = function ({openDialog,closeDialog,toast,escapeHtml:h,currentUser,visualDemands,testMaterialOptions,resolveTestMaterial,scopeStorage=key=>key}) {
+  window.createWeeklyMaterialPlan = function ({openDialog,closeDialog,toast,escapeHtml:h,currentUser,visualDemands,testMaterialOptions,resolveTestMaterial,scopeStorage=key=>key,useStageSnapshotHelp=false}) {
     const storageKey=scopeStorage(submissionsKey);
     const root = document.getElementById('weeklyMaterialPlanReport');
     const demandModel = window.VisualDemandRecordsModel;
@@ -101,7 +101,7 @@
     const inventoryKeys=['inventoryCopy','inventoryCreative','inventoryTotal'];
     const dateFilters=[['ddl','DDL',[['下周',7],['本周',0],['上周',-7]]],['created','创建时间',[['本周',0],['上周',-7]]]];
     const spuColumns=[
-      ['status','状态'],['planId','计划ID'],['owner','负责人'],['spu','SPU'],['stage','当前阶段'],['grade','自评等级'],['daily','日均上新需求'],
+      ['status','状态'],['planId','计划ID'],['owner','负责人'],['spu','SPU'],['stage',useStageSnapshotHelp?'阶段':'当前阶段'],['grade','自评等级'],['daily','日均上新需求'],
       ['inventoryCopy','现有复刻视频'],['inventoryCreative','现有新创意'],['inventoryTotal','库存合计'],
       ['days','目标覆盖天数'],['total','总需求'],['copyRatio','复刻比例'],['copy','复刻视频'],
       ['creativeRatio','新创意比例'],['creative','新创意'],['ddl','DDL'],['completedDemands','已完成需求'],['linkedDemands','关联需求数'],
@@ -152,7 +152,7 @@
             <li>广告消耗环比＜0%，或广告消耗环比在 [-10%，+10%] 范围内且近3天 GMV、ROAS 均连续下降。</li>
           </ul></dd></div>
           <div><dt><strong>统计口径</strong></dt><dd><ul>
-            <li>环比：近N天较前N天的变化率。</li>
+            <li>${useStageSnapshotHelp?'SPU的阶段根据创建计划时近7天内的数据，且按照上述规则计算得出（环比取近7天与近7-14天的变化率）。创建计划后，平台自动判断SPU阶段的时间区间将不再改变（即当前计划的SPU阶段不会再改变）。':'环比：近N天较前N天的变化率。'}</li>
             <li>GMV：广告购买转化价值。</li>
             <li>ROAS：GMV / 广告消耗合计。</li>
             <li>连续下降：近3天指标值逐日递减。</li>

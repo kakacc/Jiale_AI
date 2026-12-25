@@ -1,12 +1,20 @@
 .vd-wecom-settings > header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
-.vd-wecom-actions { display:flex; align-items:center; gap:8px; }
 .vd-wecom-settings h2 { margin:0; color:#273244; font-size:16px; }
 .vd-wecom-settings .vd-table-scroll { border:1px solid #e4e7ed; border-radius:6px; }
 .vd-wecom-table { min-width:1000px; }
+.vd-wecom-inventory { margin-bottom:24px; }
+.vd-wecom-inventory-table { min-width:800px; }
+.vd-wecom-inventory-table td { padding-block:10px; }
+.vd-wecom-editor .vd-wecom-weekly-time { grid-template-columns:minmax(125px,1fr) minmax(112px,1fr); align-items:center; }
+.vd-wecom-weekly-time small { grid-column:1/-1; }
 .vd-wecom-table td:first-child { min-width:140px; }
 .vd-wecom-table td { padding-block:10px; }
 .vd-wecom-editor td { vertical-align:top; }
-.vd-wecom-editor :is(select,input[type="time"]) { width:100%; min-width:85px; min-height:32px; border:1px solid #d9e0ec; border-radius:4px; background:#fff; color:#344054; padding:4px 6px; }
+.vd-wecom-conditions { display:grid; gap:6px; width:max-content; }
+.vd-wecom-condition-row { display:flex; align-items:center; gap:12px; white-space:nowrap; }
+.vd-wecom-condition-row > :is(label,div), .vd-wecom-conditions .vd-wecom-condition-time { display:flex; align-items:center; gap:5px; }
+.vd-wecom-condition-row > :empty { display:none; }
+.vd-wecom-editor :is(select,input[type="time"],input[name="name"]) { width:100%; min-width:85px; min-height:32px; border:1px solid #d9e0ec; border-radius:4px; background:#fff; color:#344054; padding:4px 6px; }
 .vd-wecom-editor fieldset { display:grid; min-width:0; margin:0; padding:0; gap:5px; border:0; }
 .vd-wecom-editor fieldset[hidden] { display:none; }
 .vd-wecom-editor fieldset small { margin:0; color:#606266; }
@@ -14,9 +22,15 @@
 .vd-wecom-picker-button:disabled { color:#838b9c; background:#f5f7fa; }
 .vd-wecom-picker-button span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .vd-wecom-picker-button i { font-style:normal; color:#667085; }
+.vd-wecom-conditions :is(select,input[type="time"],.vd-wecom-picker-button) { min-width:0; min-height:28px; padding-block:3px; }
+.vd-wecom-conditions select[name="demandType"] { width:120px; }
+.vd-wecom-conditions select[name="trigger"] { width:94px; }
+.vd-wecom-conditions select[name="timing"] { width:92px; }
+.vd-wecom-conditions input[type="time"] { width:112px; }
+.vd-wecom-conditions .vd-wecom-picker-button { width:150px; }
 .vd-wecom-menu[popover] { position:fixed; inset:auto; margin:0; color:#344054; max-height:210px; overflow:auto; font-size:12px; }
 .vd-wecom-editor .node-template-status-switch { white-space:nowrap; }
-.vd-wecom-settings > .vd-warning { margin:0 0 12px; }
+.vd-wecom-settings-error { margin:0 0 12px; }
 .vd-wecom-delete td { background:#fff8ed; }
 .vd-wecom-delete td > div { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .vd-wecom-delete [data-wecom-action="confirm-delete"] { color:#b53537; }

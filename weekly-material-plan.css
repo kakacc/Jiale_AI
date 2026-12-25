@@ -80,12 +80,13 @@
 .material-settings-panel{margin:0 24px 24px}
 .material-settings-content{padding:20px}
 .material-settings-content .demand-option-manager{min-height:0}
-.material-settings-footer,.weekly-rule-head,.weekly-rule-footer{display:flex;align-items:center;justify-content:flex-end;gap:12px}
-.material-settings-footer{margin-top:18px}
-.weekly-rule-head,.weekly-rule-footer{justify-content:space-between;flex-wrap:wrap}
+.material-settings-footer,.weekly-rule-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.material-settings-footer{justify-content:flex-end;margin-top:18px}
+.weekly-rule-head{justify-content:space-between}
 .weekly-rule-head h2{margin:0;color:#273244;font-size:16px}
 .weekly-rule-head p,.weekly-rule-footer p{margin:6px 0 0;color:#606266;font-size:12px}
-.weekly-rule-table-scroll{margin:16px 0;overflow:auto;border:1px solid #e4e7ed;border-radius:6px}
+.weekly-rule-footer p{margin:0 auto 0 0}
+.weekly-rule-table-scroll{margin:16px 0 0;overflow:auto;border:1px solid #e4e7ed;border-radius:6px}
 .weekly-grade-rules table{width:100%;min-width:640px;border-collapse:collapse;color:#344054;font-size:13px}
 .weekly-grade-rules :is(th,td){padding:10px 14px;border-bottom:1px solid #edf1f7;text-align:left;white-space:nowrap}
 .weekly-grade-rules th{background:#f6f8fc;color:#435776}

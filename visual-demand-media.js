@@ -65,11 +65,11 @@
       : '<span class="vd-optional">—</span>';
   }
 
-  function fileSectionMarkup(media) {
+  function fileSectionMarkup(media, {materialId = '', label = '素材文件'} = {}) {
     const empty = !availableFiles(media).length;
     return `<div class="detail-field detail-field-wide vd-media-file-section">
-      <div class="vd-media-file-heading"><span>素材文件</span>
-        <button type="button" class="text-button vd-media-package-button" data-delivery-package ${empty ? 'disabled' : ''}>下载素材包</button>
+      <div class="vd-media-file-heading"><span>${h(label)}</span>
+        <button type="button" class="text-button vd-media-package-button" data-delivery-package="${h(materialId)}" ${empty ? 'disabled' : ''}>下载素材包</button>
       </div>
       ${filesMarkup(media)}
       <small class="vd-media-feedback" data-delivery-package-status role="status" hidden></small>
@@ -227,7 +227,7 @@
       feedback.textContent = text;
       feedback.hidden = !text;
       feedback.classList.toggle('is-error', error);
-      retry.hidden = !retryable || !onChange || !address;
+      retry.hidden = !retryable || !onChange;
     }
     function drawGrid() {
       grid.innerHTML = (allowUpload?'<button class="vd-media-drop" type="button" data-material-pick><span aria-hidden="true">＋</span><b>点击或拖拽上传</b><small>支持批量上传图片、视频</small></button>':'<p class="vd-media-hint">素材文件已到清理时间。</p>') + cards(files, coverId, true);
