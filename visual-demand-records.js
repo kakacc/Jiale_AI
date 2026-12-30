@@ -89,6 +89,19 @@
       if(!target)return '<span class="vd-optional">'+(media?'—':'URL 待补充')+'</span>';
       return '<div class="vd-material-address-actions"><a class="table-link" href="'+h(target)+'" target="_blank" rel="noopener noreferrer">点击跳转</a><button type="button" class="table-link" data-vd-copy-address="'+h(value)+'">复制地址</button></div>';
     }
+    function materialEditMode(material,namingCount) {
+      if(namingCount>0){
+        if(api.lockNamedMaterialUrl)return null;
+        if(api.demandOnly)return tableUpdates&&!material.url?'url':null;
+      }
+      return api.demandOnly?'details':'url';
+    }
+    function materialEditButton(material,namingCount) {
+      const mode=materialEditMode(material,namingCount);
+      if(!mode)return '';
+      const label=mode==='details'?'编辑':api.demandOnly?'补录URL':'编辑URL';
+      return '<button class="table-link" data-vd-material-edit="'+h(material.id)+'" '+(!can('demand:delivery:manage')?'disabled':'')+'>'+label+'</button>';
+    }
     function materialFilesCell(record,namingCount) {
       const files=media.mediaFiles(record.media);
       if(!files.length){
@@ -715,7 +728,7 @@
       const widths=[42,...(media?[94]:[]),220,125,100,...(current?[85]:[]),115,...(media?[132]:[]),170,...(materialAdCounts?[120]:[]),100,...(current?[165,115]:[]),...(media?[180]:[]),140];
       const main='<button class="button secondary" data-vd-action="export">导出</button>';
       const batch='<button class="button primary" data-vd-action="batch-naming" '+(!can('demand:naming:manage')?'disabled':'')+'>批量创建广告命名</button><span class="vd-disabled-tip" title="'+h(blocked?materialDeleteHint:!can('demand:delivery:manage')?'当前账号没有删除权限':'')+'"><button class="button secondary vd-delete-material" data-vd-action="batch-delete-materials" '+(blocked||!can('demand:delivery:manage')?'disabled':'')+'>批量删除</button></span>';
-      const table='<div class="vd-table-scroll" data-runtime-copy><table class="vd-table vd-material-table vd-material-table-v24'+(current?' vd-material-table-current':'')+(media?' vd-material-table-cleanup':'')+(materialAdCounts?' vd-material-table-ad-count':'')+'"><colgroup>'+widths.map(width=>'<col style="width:'+width+'px">').join('')+'</colgroup><thead><tr><th><input type="checkbox" id="vdMaterialSelectAll" aria-label="全选当前页素材" '+(visible.length&&visible.every(r=>materialSelection.has(r.material.id))?'checked':'')+'></th>'+headers.map(materialTableHeader).join('')+'</tr></thead><tbody>'+visible.map(({material:m,demand:d,namingCount,adCounts})=>'<tr class="'+(materialSelection.has(m.id)?'is-selected':'')+'"><td><input type="checkbox" data-vd-material-check="'+h(m.id)+'" aria-label="选择素材 '+h(m.id)+'" '+(materialSelection.has(m.id)?'checked':'')+'></td>'+(media?'<td>'+media.thumbnailMarkup(m)+'</td>':'')+'<td><b class="vd-truncated-name" title="'+h(materialName(m,d))+'">'+h(materialName(m,d))+'</b><small>素材ID：'+h(m.id)+'</small></td><td><span class="vd-demand-type">'+h(typeLabel(d.demandType))+'</span></td><td>'+h(m.deliveredBy||d.executionOwner||d.owner||'')+'</td>'+(current?'<td>'+h(M.materialVersion(m,d))+'</td>':'')+'<td>'+h(m.deliveredAt||d.completionDate||'')+'</td>'+(media?'<td>'+materialFilesCell(m,namingCount)+'</td>':'')+'<td>'+materialTableAddressMarkup(m.url)+'</td>'+(materialAdCounts?materialAdCountCell(m.id,adCounts):'')+'<td>'+namingCount+'</td>'+(current?'<td>'+h(m.createdAt||'')+'</td><td>'+h(M.materialCreator(m,d))+'</td>':'')+(media?'<td class="vd-cleanup-date">'+h(M.materialCleanupDate(m)||'—')+'</td>':'')+'<td><div class="vd-row-actions"><button class="table-link" data-vd-material-detail="'+h(m.id)+'">详情</button>'+(current&&namingCount>0&&(!tableUpdates||m.url)?'':'<button class="table-link" data-vd-material-edit="'+h(m.id)+'" '+(!can('demand:delivery:manage')?'disabled':'')+'>'+(tableUpdates&&namingCount>0?'补录URL':current?'编辑':'编辑URL')+'</button>')+'</div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="'+(headers.length+1)+'"><div class="vd-empty">暂无符合条件的素材。视觉需求完成后，交付素材将自动显示在此处。</div></td></tr>')+'</tbody></table></div>';
+      const table='<div class="vd-table-scroll" data-runtime-copy><table class="vd-table vd-material-table vd-material-table-v24'+(current?' vd-material-table-current':'')+(media?' vd-material-table-cleanup':'')+(materialAdCounts?' vd-material-table-ad-count':'')+'"><colgroup>'+widths.map(width=>'<col style="width:'+width+'px">').join('')+'</colgroup><thead><tr><th><input type="checkbox" id="vdMaterialSelectAll" aria-label="全选当前页素材" '+(visible.length&&visible.every(r=>materialSelection.has(r.material.id))?'checked':'')+'></th>'+headers.map(materialTableHeader).join('')+'</tr></thead><tbody>'+visible.map(({material:m,demand:d,namingCount,adCounts})=>'<tr class="'+(materialSelection.has(m.id)?'is-selected':'')+'"><td><input type="checkbox" data-vd-material-check="'+h(m.id)+'" aria-label="选择素材 '+h(m.id)+'" '+(materialSelection.has(m.id)?'checked':'')+'></td>'+(media?'<td>'+media.thumbnailMarkup(m)+'</td>':'')+'<td><b class="vd-truncated-name" title="'+h(materialName(m,d))+'">'+h(materialName(m,d))+'</b><small>素材ID：'+h(m.id)+'</small></td><td><span class="vd-demand-type">'+h(typeLabel(d.demandType))+'</span></td><td>'+h(m.deliveredBy||d.executionOwner||d.owner||'')+'</td>'+(current?'<td>'+h(M.materialVersion(m,d))+'</td>':'')+'<td>'+h(m.deliveredAt||d.completionDate||'')+'</td>'+(media?'<td>'+materialFilesCell(m,namingCount)+'</td>':'')+'<td>'+materialTableAddressMarkup(m.url)+'</td>'+(materialAdCounts?materialAdCountCell(m.id,adCounts):'')+'<td>'+namingCount+'</td>'+(current?'<td>'+h(m.createdAt||'')+'</td><td>'+h(M.materialCreator(m,d))+'</td>':'')+(media?'<td class="vd-cleanup-date">'+h(M.materialCleanupDate(m)||'—')+'</td>':'')+'<td><div class="vd-row-actions"><button class="table-link" data-vd-material-detail="'+h(m.id)+'">详情</button>'+materialEditButton(m,namingCount)+'</div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="'+(headers.length+1)+'"><div class="vd-empty">暂无符合条件的素材。视觉需求完成后，交付素材将自动显示在此处。</div></td></tr>')+'</tbody></table></div>';
       const footer='<div class="vd-pagination" data-runtime-copy><span>共 '+rows.length+' 条，每页 10 条</span><button class="button" data-vd-material-page="'+(materialPage-1)+'" '+(materialPage===1?'disabled':'')+'>上一页</button><span>'+materialPage+' / '+pages+'</span><button class="button" data-vd-material-page="'+(materialPage+1)+'" '+(materialPage===pages?'disabled':'')+'>下一页</button></div>';
       if(tableUpdates)return recordTableWorkspace('materials',visible.map(r=>r.material.id),materialSelection,{main,batch,table,footer});
       return '<div class="vd-record-toolbar">'+main+'<div class="vd-material-bulk" '+(selected.length?'':'hidden')+'><span>已选择 '+selected.length+' 条</span>'+batch+'<button class="text-button" data-vd-action="clear-materials">取消选择</button></div></div>'+table+footer;
@@ -1620,17 +1633,17 @@
       if(!guard('demand:delivery:manage'))return;
       const material=store.materials.find(m=>m.id===id&&!m.deletedAt),d=material?demand(material.demandId):null;
       if(!material||!d){api.toast('素材或来源需求不存在，请刷新后重试','warning');return;}
-      if(api.demandOnly&&!(tableUpdates&&M.activeMaterialAdvertisements(store,id).length&&!material.url)){
-        if(M.activeMaterialAdvertisements(store,id).length){api.toast('广告命名数大于0的素材不支持编辑','warning');return;}
-        editMaterialDetails(material,d);return;
-      }
+      const mode=materialEditMode(material,M.activeMaterialAdvertisements(store,id).length);
+      if(!mode){api.toast('广告命名数大于 0 的素材不支持补录或修改 URL。','warning');return;}
+      if(mode==='details'){editMaterialDetails(material,d);return;}
       api.openDialog('编辑素材URL',materialName(material,d)+' · '+material.id,'<form id="vdMaterialUrlForm" class="dialog-wide-content vd-form-grid"><label class="vd-form-full"><span>素材URL <em class="required-mark">*</em></span><input name="url" type="text" required maxlength="2048" value="'+h(material.url||'')+'" placeholder="支持 HTTP/HTTPS 链接或局域网共享路径"><small class="vd-type-help">保存后同步更新来源需求中的素材URL。</small>'+(materialsFor(d.id).length>1?'<small class="vd-type-help">该需求有多份历史素材；保存后，需求交付地址将指向当前这份素材，其余素材记录保留。</small>':'')+'</label></form>','保存URL',()=>{
         const form=$('#vdMaterialUrlForm');if(!form.reportValidity())return;
         if(!commit(()=>{
           const next=readLatestBusiness();
           const current=next.materials.find(item=>item.id===id&&!item.deletedAt);
-          if(!current||(tableUpdates&&current.url&&M.activeMaterialAdvertisements(next,id).length))throw new Error('素材地址已更新，请刷新后查看。');
-          M.updateMaterialUrl(next,id,form.elements.url.value,actor);
+          if(!current||materialEditMode(current,M.activeMaterialAdvertisements(next,id).length)!=='url')
+            throw new Error('素材的编辑权限已变化，请刷新后查看。');
+          M.updateMaterialUrl(next,id,form.elements.url.value,actor,{allowNamedMaterial:!api.lockNamedMaterialUrl});
           store=next;
         }))return;
         api.closeDialog();render();api.toast('素材URL已保存，并同步至来源需求');

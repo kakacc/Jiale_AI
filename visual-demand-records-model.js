@@ -306,8 +306,10 @@
     if(preference?.version!==1||preference.kind!=='materials'||preference.userId!==userId||!preference.filters||typeof preference.filters!=='object'||Array.isArray(preference.filters))throw new Error('已保存的素材筛选条件无法读取，请重新设置并保存。');
     return validateMaterialFilters(preference.filters,byType);
   }
-  function updateMaterialUrl(store,materialId,url,actor='管理员') {
+  function updateMaterialUrl(store,materialId,url,actor='管理员',{allowNamedMaterial=false}={}) {
     const material=store.materials.find(m=>m.id===materialId&&!m.deletedAt);if(!material)throw new Error('素材记录不存在或已删除。');
+    if(!allowNamedMaterial&&activeMaterialAdvertisements(store,materialId).length)
+      throw new Error('广告命名数大于 0 的素材不支持补录或修改 URL。');
     const demand=store.demands.find(d=>d.id===material.demandId);if(!demand||demand.deletedAt)throw new Error('来源需求不存在或已删除，无法同步素材URL。');
     url=String(url||'').trim();if(!url&&!isCompactDemandType(d.demandType))throw new Error('请填写素材URL。');
     if(url&&!isMaterialAddress(url))throw new Error('请填写有效的 HTTP/HTTPS 链接或局域网共享路径。');
