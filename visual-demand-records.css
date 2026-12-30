@@ -239,3 +239,116 @@
 .vd-ad-count-breakdown:is(:hover,:focus-within) .vd-ad-count-platforms{display:flex;gap:10px}
 .vd-table tr:last-child .vd-ad-count-platforms{top:auto;bottom:100%}
 .vd-ad-count-platforms button{flex:none;text-align:left}
+
+.vd-material-view-tabs { border-top: 1px solid #e5eaf2; }
+.vd-material-file-browser { min-width: 0; padding: 0 20px 20px; }
+.vd-file-browser-toolbar, .vd-file-browser-toolbar > div, .vd-file-browser-path {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vd-file-browser-toolbar { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; min-height: 58px; }
+.vd-file-browser-toolbar > div { flex-wrap: wrap; }
+.vd-file-browser-toolbar [role="status"], .vd-file-folder-open small { color: #606c80; }
+.vd-file-browser-all { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.vd-file-browser-path { padding-top: 14px; min-width: 0; }
+.vd-file-browser-path strong { overflow-wrap: anywhere; }
+.vd-file-browser-pagination { margin-top: 8px; padding: 12px 0 0; }
+.vd-file-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr));
+  gap: 12px;
+}
+.vd-file-folder { position: relative; min-width: 0; }
+.vd-file-folder-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  padding: 8px 8px 12px;
+  border: 1px solid #dce4ee;
+  border-radius: 8px;
+  background: #fff;
+  color: #243145;
+  text-align: left;
+  cursor: pointer;
+}
+.vd-file-folder-open:hover, .vd-file-folder.is-selected .vd-file-folder-open { border-color: #aac6ff; background: #eff6ff; }
+.vd-file-folder-open strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.vd-file-folder-meta { display: grid; gap: 2px; max-width: 100%; }
+.vd-file-folder-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-file-folder-cover {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin-top: 11px;
+  border: 1px solid #78a8e5;
+  border-radius: 0 9px 9px 9px;
+  background: linear-gradient(#d6e8ff, #a9cdf9);
+}
+.vd-file-folder-cover::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: -1px;
+  width: 38%;
+  height: 12px;
+  border: 1px solid #78a8e5;
+  border-bottom: 0;
+  border-radius: 7px 12px 0 0;
+  background: #d6e8ff;
+}
+.vd-file-folder-cover .vd-media-thumbnail {
+  position: absolute;
+  inset: 11% 4% 3%;
+  z-index: 3;
+  display: grid;
+  width: auto;
+  height: auto;
+  border: 3px solid #fff;
+  box-shadow: 0 1px 6px #19385d38;
+}
+.vd-file-folder-cover.has-stack .vd-media-thumbnail:first-child { top: 17%; }
+.vd-file-folder-cover .vd-media-thumbnail:nth-child(2) {
+  inset: 12% 6% 5%;
+  z-index: 2;
+  transform: rotate(-4deg);
+}
+.vd-file-folder-cover .vd-media-thumbnail:nth-child(3) {
+  inset: 8% 8% 6%;
+  z-index: 1;
+  transform: rotate(5deg);
+}
+.vd-file-folder-cover.has-files::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: auto -1px -1px;
+  height: 20%;
+  border: 1px solid #78a8e5;
+  border-radius: 7px 7px 9px 9px;
+  background: linear-gradient(#cbe2fe, #a9cdf9);
+  clip-path: polygon(0 17%, 2% 7%, 5% 10%, 16% 34%, 27% 50%, 38% 61%, 50% 65%, 62% 61%, 73% 50%, 84% 34%, 95% 10%, 98% 7%, 100% 17%, 100% 100%, 0 100%);
+}
+.vd-file-folder-cover .vd-media-preview { cursor: inherit; }
+.vd-file-folder-select, .vd-material-file-browser .vd-media-file-select {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  background: #fff;
+}
+.vd-file-folder-select { z-index: 1; top: 23px; right: 13px; }
+.vd-material-file-browser input[type="checkbox"] { margin: 0; accent-color: #2563eb; }
+.vd-material-file-browser .vd-media-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr)); }
+.vd-material-file-browser .vd-media-file-caption { justify-content: space-between; align-items: baseline; }
+.vd-material-file-browser .vd-media-file-caption span { white-space: normal; overflow-wrap: anywhere; }

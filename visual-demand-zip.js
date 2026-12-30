@@ -56,15 +56,18 @@
 
   async function build(files) {
     const encoder = new TextEncoder();
-    const used = new Set();
+    const used = new Map();
     const body = [];
     const central = [];
     let offset = 0;
     let centralSize = 0;
     let zip64 = false;
 
-    for (const {name,blob} of files) {
-      const filename = encoder.encode(distinctName(name,used));
+    for (const {name,blob,directory} of files) {
+      const folder = directory ? safeName(directory, '素材')+'/' : '';
+      const key = folder.toLowerCase();
+      if (!used.has(key)) used.set(key,new Set());
+      const filename = encoder.encode(folder+distinctName(name,used.get(key)));
       if (filename.length > max16) throw new Error('有文件名过长，请缩短后重试。');
       const size = blob.size;
       const isLarge = size >= max32;

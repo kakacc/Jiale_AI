@@ -34,22 +34,24 @@
   const availableFiles = media => mediaFiles(media).filter(file => !file.cleanedAt);
   const cleanedPreview = () => '<span class="vd-media-preview vd-media-cleaned">已清理</span>';
 
-  function previewMarkup(file) {
+  function previewMarkup(file, interactive = true) {
     if (file.cleanedAt) return cleanedPreview();
-    return `<button type="button" class="vd-media-preview" data-delivery-preview="${h(file.id)}"
-      data-preview-type="${h(file.kind)}" data-preview-name="${h(file.name)}" data-preview-source="素材文件"
-      aria-label="${file.kind === 'video' ? '播放' : '预览'} ${h(file.name)}" disabled>
+    const tag = interactive ? 'button' : 'span';
+    const attributes = interactive ? ` type="button" data-preview-type="${h(file.kind)}" data-preview-name="${h(file.name)}" data-preview-source="素材文件"
+      aria-label="${file.kind === 'video' ? '播放' : '预览'} ${h(file.name)}" disabled` : '';
+    return `<${tag} class="vd-media-preview" data-delivery-preview="${h(file.id)}"${attributes}>
       <span class="vd-media-placeholder" aria-hidden="true">${file.kind === 'video' ? '▶' : '▧'}</span>
       ${file.kind === 'video' ? '<video muted playsinline preload="metadata"></video><span class="vd-media-play" aria-hidden="true">▶</span><span class="vd-media-duration" hidden></span>' : '<img alt="">'}
-    </button>`;
+    </${tag}>`;
   }
 
-  function cards(files, coverId, editable) {
+  function cards(files, coverId, editable, selectable = false) {
     return files.map(file => `<article class="vd-media-card" data-delivery-card="${h(file.id)}">
       <div class="vd-media-card-image">
         ${previewMarkup(file)}
         ${file.id === coverId ? '<span class="vd-media-cover">封面</span>' : editable && !file.cleanedAt ? `<button type="button" class="vd-media-set-cover" data-material-cover="${h(file.id)}" aria-label="设为封面 ${h(file.name)}">设为封面</button>` : ''}
         ${editable && !file.cleanedAt ? `<button type="button" class="vd-media-remove" data-material-remove="${h(file.id)}" aria-label="移除 ${h(file.name)}">×</button>` : ''}
+        ${selectable && !file.cleanedAt ? `<label class="vd-media-file-select"><input type="checkbox" data-vd-browser-file="${h(file.id)}" aria-label="选择文件 ${h(file.name)}"></label>` : ''}
       </div>
       <div class="vd-media-file-caption"><span title="${h(file.name)}">${h(file.name)}</span>
         ${editable || file.cleanedAt ? '' : `<a class="table-link" data-delivery-download download="${h(file.name)}" aria-label="下载 ${h(file.name)}" hidden>下载</a>`}
@@ -58,10 +60,10 @@
     </article>`).join('');
   }
 
-  function filesMarkup(media) {
+  function filesMarkup(media, {selectable = false} = {}) {
     const files = mediaFiles(media);
     return files.length
-      ? `<div class="vd-media-grid vd-media-readonly">${cards(files, cover(media)?.id, false)}</div>`
+      ? `<div class="vd-media-grid vd-media-readonly">${cards(files, cover(media)?.id, false, selectable)}</div>`
       : '<span class="vd-optional">—</span>';
   }
 
@@ -76,6 +78,30 @@
     </div>`;
   }
 
+  async function readArchiveFile(file, directory) {
+    const blob = await fileStorage().get(file.id);
+    if (!blob) throw new Error('当前浏览器找不到文件「'+file.name+'」，请在原上传浏览器重试。');
+    return {name:file.name,blob,directory};
+  }
+
+  function saveArchive(archive, name) {
+    const url = URL.createObjectURL(archive);
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = window.VisualDemandZip.safeName(name, '素材包')+'.zip';
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async function downloadFileGroups(groups, name, beforeDownload) {
+    const files = await Promise.all(groups.flatMap(({directory,files})=>files.map(file=>readArchiveFile(file,directory))));
+    const archive = await window.VisualDemandZip.build(files);
+    beforeDownload();
+    saveArchive(archive,name);
+  }
+
   async function downloadPackage(button, media, name) {
     const available = availableFiles(media);
     if (button.disabled || !available.length) return;
@@ -86,21 +112,10 @@
     button.textContent = '正在打包…';
     status.hidden = true;
     try {
-      const files = await Promise.all(available.map(async file => {
-        const blob = await fileStorage().get(file.id);
-        if (!blob) throw new Error('当前浏览器找不到文件「'+file.name+'」，请在原上传浏览器重试。');
-        return {name:file.name,blob};
-      }));
+      const files = await Promise.all(available.map(file=>readArchiveFile(file)));
       const archive = await window.VisualDemandZip.build(files);
       if (!button.isConnected || previews.some(preview => !preview.isConnected)) return;
-      const url = URL.createObjectURL(archive);
-      const download = document.createElement('a');
-      download.href = url;
-      download.download = window.VisualDemandZip.safeName(name, '素材包')+'.zip';
-      document.body.append(download);
-      download.click();
-      download.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      saveArchive(archive,name);
     } catch (error) {
       status.textContent = error.message || '素材包生成失败，请重试。';
       status.classList.add('is-error');
@@ -111,13 +126,29 @@
     }
   }
 
+  function thumbnailFile(media) {
+    const preferred = cover(media);
+    return preferred?.cleanedAt ? availableFiles(media)[0] || preferred : preferred;
+  }
+
+  function fileThumbnailMarkup(file, interactive = true) {
+    return `<span class="vd-media-thumbnail">${previewMarkup(file,interactive)}</span>`;
+  }
+
   function thumbnailMarkup(material) {
-    const preferred = cover(material.media);
-    const file = preferred?.cleanedAt ? availableFiles(material.media)[0] || preferred : preferred;
-    if (file) return `<div class="vd-media-thumbnail">${previewMarkup(file)}</div>`;
+    const file = thumbnailFile(material.media);
+    if (file) return fileThumbnailMarkup(file);
     return material.url
       ? '<span class="vd-media-thumbnail vd-media-placeholder-tile" title="链接素材" aria-label="链接素材">🔗</span>'
       : '<span class="vd-media-thumbnail vd-media-placeholder-tile" aria-label="暂无内容"><span aria-hidden="true">▧</span><small>暂无内容</small></span>';
+  }
+
+  function folderThumbnailsMarkup(media) {
+    const front = thumbnailFile(media);
+    if (!front) return '';
+    const others = mediaFiles(media).filter(file=>file!==front);
+    return [front,...others.filter(file=>!file.cleanedAt),...others.filter(file=>file.cleanedAt)]
+      .slice(0,3).map(file=>fileThumbnailMarkup(file,false)).join('');
   }
 
   function releasePreview(element) {
@@ -126,7 +157,7 @@
     objectUrls.delete(element);
     delete element.dataset.mediaPreview;
     delete element.dataset.previewSrc;
-    element.disabled = true;
+    if (element instanceof HTMLButtonElement) element.disabled = true;
   }
   function invalidateCleanedPreviews(ids) {
     if (!ids.size) return;
@@ -147,6 +178,7 @@
       card?.querySelector('[data-delivery-download]')?.remove();
       card?.querySelector('[data-material-remove]')?.remove();
       card?.querySelector('[data-material-cover]')?.remove();
+      card?.querySelector('.vd-media-file-select')?.remove();
       releasePreview(element);
       element.outerHTML = cleanedPreview();
     }
@@ -195,9 +227,11 @@
         };
         media.onerror = () => { media.hidden = true; };
         media.src = src;
-        element.dataset.mediaPreview = '';
-        element.dataset.previewSrc = src;
-        element.disabled = false;
+        if (element instanceof HTMLButtonElement) {
+          element.dataset.mediaPreview = '';
+          element.dataset.previewSrc = src;
+          element.disabled = false;
+        }
         if (download) { download.href = src; download.hidden = false; }
       }).catch(missing);
     }
@@ -361,7 +395,7 @@
     };
   }
 
-  window.VisualDemandMedia = {markup,connect,filesMarkup,fileSectionMarkup,downloadPackage,thumbnailMarkup,hydrate,mediaFiles,
+  window.VisualDemandMedia = {markup,connect,filesMarkup,fileSectionMarkup,downloadPackage,downloadFileGroups,thumbnailMarkup,folderThumbnailsMarkup,hydrate,mediaFiles,
     invalidateCleanedPreviews,removeUploadedFiles:ids=>fileStorage().remove(ids)};
 })();
 

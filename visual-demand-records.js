@@ -116,6 +116,11 @@
     const userOptions=selected=>options(api.users.map(u=>({value:u.name,label:u.name+' · '+u.department})),selected,null);
     let storageProblem='', filters=M.normalizeDemandFilters({},api.demandOnly), savedFilters=null, filterProblem='', page=1, pageTab='list', filtersExpanded=false, adPage=1, adFilters=M.normalizeAdvertisingFilters({},api.demandOnly), savedAdFilters=null, adFilterProblem='', adPreferenceKey='', materialPage=1, materialFilters=M.normalizeMaterialFilters({},api.demandOnly), savedMaterialFilters=null, materialFilterProblem='', materialPreferenceKey='';
     let grid;
+    let materialView='table';
+    const fileBrowser=api.materialFileTabs&&media?window.createMaterialFileBrowser({
+      root,escapeHtml:h,media,getRows:materialFiltered,nameFor:materialName,
+      readStore:()=>M.materialRows(readLatestBusiness()),today:()=>M.now().slice(0,10),toast:api.toast
+    }):null;
     let materialFiltersExpanded=false,adFiltersExpanded=false;
     let linkedAdMaterialId='';
     const collapsedFilterClass=expanded=>api.demandOnly&&!expanded?' vd-filter-collapsed':'';
@@ -176,7 +181,7 @@
       try {
         const next=M.validateMaterialFilters(readFilterForm(form),api.demandOnly);
         if(save){if(!materialPreferenceKey)throw new Error('缺少登录人员标识，暂时无法保存筛选。');localStorage.setItem(materialPreferenceKey,M.encodeMaterialFilterPreference(api.currentUser.id,next,api.demandOnly));savedMaterialFilters={...next};materialFilterProblem='';}
-        materialFilters=next;materialPage=1;materialSelection.clear();render();if(save)api.toast('已保存素材筛选，下次进入将自动应用');
+        materialFilters=next;materialPage=1;materialSelection.clear();fileBrowser?.reset();render();if(save)api.toast('已保存素材筛选，下次进入将自动应用');
       }catch(error){api.toast(error.name==='QuotaExceededError'?'浏览器存储空间不足，素材筛选未保存。':error.message||'素材筛选保存失败，请稍后重试','warning');}
     }
     function updateMaterialFilterSaveState() {const form=$('#vdMaterialFilter'),state=$('#vdMaterialFilterSaveState');if(form&&state)state.textContent=materialFilterSaveLabel(readFilterForm(form));}
@@ -530,6 +535,7 @@
       materialFiltersExpanded=true;
       materialPage=1;
       materialSelection.clear();
+      fileBrowser?.reset();
       render();
       $('#vdMaterialFilter [data-range="cleanup"] summary')?.focus();
     }
@@ -665,21 +671,54 @@
         }
       }
     });
+    const materialViews=[['table','数据表格'],['files','素材文件']];
     function materialMarkup() {
-      const rows=materialFiltered(),pages=Math.max(1,Math.ceil(rows.length/10));materialPage=Math.min(materialPage,pages);
+      const rows=materialFiltered();
+      const filterArea=(cleanupReturnFilters?'<div class="vd-material-note">仅显示即将清理的素材 <button class="table-link" data-vd-action="return-material-filters">返回原筛选</button></div>':'')+(media?'<div id="vdMaterialCleanupBanner" class="vd-material-cleanup-banner" role="status" hidden><span>部分素材即将被清理，请尽快下载至本地保存，</span><button type="button" class="table-link" data-vd-action="upcoming-material-cleanup">点击查看</button></div>':'')+'<form id="vdMaterialFilter" class="vd-filters vd-material-filters'+collapsedFilterClass(materialFiltersExpanded)+'">'+materialFilterFields()+'<div class="vd-material-filter-footer"><span id="vdMaterialFilterSaveState" class="vd-filter-save-state">'+h(materialFilterSaveLabel())+'</span><div class="vd-filter-actions"><button class="button primary" type="submit">搜索</button><button class="button secondary" type="button" data-vd-action="reset-materials">重置</button><button class="button secondary" type="button" data-vd-action="save-material-filters" '+(!materialPreferenceKey?'disabled':'')+'>保存筛选</button>'+filterExpansionButton('toggle-material-filters',materialFiltersExpanded)+'</div></div></form><p class="vd-material-note">已完成状态的需求，对应的素材信息会在此处显示（即只有已完成状态的需求产生的素材才能创建广告命名）</p>';
+      if(!fileBrowser)return filterArea+materialTableMarkup(rows);
+      const tabs=materialViews.map(([key,label])=>{
+        const active=key===materialView;
+        return '<button type="button" role="tab" id="vdMaterialViewTab-'+key+'" data-vd-material-view="'+key+
+          '" aria-controls="vdMaterialViewPanel" aria-selected="'+active+'" tabindex="'+(active?0:-1)+'" class="'+(active?'active':'')+'">'+label+'</button>';
+      }).join('');
+      return filterArea+'<div class="vd-main-tabs vd-page-tabs vd-material-view-tabs" role="tablist" aria-label="素材视图">'+tabs+
+        '</div><div id="vdMaterialViewPanel" role="tabpanel" aria-labelledby="vdMaterialViewTab-'+materialView+'">'+
+        (materialView==='files'?fileBrowser.markup(rows):materialTableMarkup(rows))+'</div>';
+    }
+    function switchMaterialView(view) {
+      const panel=root.querySelector('#vdMaterialViewPanel');
+      if(!panel||view===materialView||!materialViews.some(([key])=>key===view))return;
+      hideNamingRule?.();hideMaterialTableHelp?.();
+      recordFullscreen=false;
+      materialView=view;
+      for(const tab of root.querySelectorAll('[data-vd-material-view]')){
+        const active=tab.dataset.vdMaterialView===view;
+        tab.classList.toggle('active',active);
+        tab.setAttribute('aria-selected',String(active));
+        tab.tabIndex=active?0:-1;
+      }
+      const tabId='vdMaterialViewTab-'+view;
+      panel.setAttribute('aria-labelledby',tabId);
+      const rows=materialFiltered();
+      panel.innerHTML=view==='files'?fileBrowser.markup(rows):materialTableMarkup(rows);
+      media.hydrate(panel);
+      fileBrowser.sync();
+      root.querySelector('#'+tabId)?.focus({preventScroll:true});
+    }
+    function materialTableMarkup(rows) {
+      const pages=Math.max(1,Math.ceil(rows.length/10));materialPage=Math.min(materialPage,pages);
       const visible=rows.slice((materialPage-1)*10,materialPage*10),valid=new Set(rows.map(r=>r.material.id));
       [...materialSelection].forEach(id=>{if(!valid.has(id))materialSelection.delete(id);});
       const selected=rows.filter(r=>materialSelection.has(r.material.id)),blocked=selected.some(r=>r.namingCount>0);
       const current=api.demandOnly;
       const headers=[...(media?['缩略图','素材名称']:['素材']),'需求类型','制作人',...(current?['版本']:[]),'完成日期',...(media?['素材文件']:[]),'素材URL',...(materialAdCounts?[materialAdCountLabel]:[]),'广告命名数',...(current?['创建时间','创建人']:[]),...(media?[materialCleanupTimeLabel]:[]),'操作'];
       const widths=[42,...(media?[94]:[]),220,125,100,...(current?[85]:[]),115,...(media?[132]:[]),170,...(materialAdCounts?[120]:[]),100,...(current?[165,115]:[]),...(media?[180]:[]),140];
-      const filterArea=(cleanupReturnFilters?'<div class="vd-material-note">仅显示即将清理的素材 <button class="table-link" data-vd-action="return-material-filters">返回原筛选</button></div>':'')+(media?'<div id="vdMaterialCleanupBanner" class="vd-material-cleanup-banner" role="status" hidden><span>部分素材即将被清理，请尽快下载至本地保存，</span><button type="button" class="table-link" data-vd-action="upcoming-material-cleanup">点击查看</button></div>':'')+'<form id="vdMaterialFilter" class="vd-filters vd-material-filters'+collapsedFilterClass(materialFiltersExpanded)+'">'+materialFilterFields()+'<div class="vd-material-filter-footer"><span id="vdMaterialFilterSaveState" class="vd-filter-save-state">'+h(materialFilterSaveLabel())+'</span><div class="vd-filter-actions"><button class="button primary" type="submit">搜索</button><button class="button secondary" type="button" data-vd-action="reset-materials">重置</button><button class="button secondary" type="button" data-vd-action="save-material-filters" '+(!materialPreferenceKey?'disabled':'')+'>保存筛选</button>'+filterExpansionButton('toggle-material-filters',materialFiltersExpanded)+'</div></div></form><p class="vd-material-note">已完成状态的需求，对应的素材信息会在此处显示（即只有已完成状态的需求产生的素材才能创建广告命名）</p>';
       const main='<button class="button secondary" data-vd-action="export">导出</button>';
       const batch='<button class="button primary" data-vd-action="batch-naming" '+(!can('demand:naming:manage')?'disabled':'')+'>批量创建广告命名</button><span class="vd-disabled-tip" title="'+h(blocked?materialDeleteHint:!can('demand:delivery:manage')?'当前账号没有删除权限':'')+'"><button class="button secondary vd-delete-material" data-vd-action="batch-delete-materials" '+(blocked||!can('demand:delivery:manage')?'disabled':'')+'>批量删除</button></span>';
       const table='<div class="vd-table-scroll" data-runtime-copy><table class="vd-table vd-material-table vd-material-table-v24'+(current?' vd-material-table-current':'')+(media?' vd-material-table-cleanup':'')+(materialAdCounts?' vd-material-table-ad-count':'')+'"><colgroup>'+widths.map(width=>'<col style="width:'+width+'px">').join('')+'</colgroup><thead><tr><th><input type="checkbox" id="vdMaterialSelectAll" aria-label="全选当前页素材" '+(visible.length&&visible.every(r=>materialSelection.has(r.material.id))?'checked':'')+'></th>'+headers.map(materialTableHeader).join('')+'</tr></thead><tbody>'+visible.map(({material:m,demand:d,namingCount,adCounts})=>'<tr class="'+(materialSelection.has(m.id)?'is-selected':'')+'"><td><input type="checkbox" data-vd-material-check="'+h(m.id)+'" aria-label="选择素材 '+h(m.id)+'" '+(materialSelection.has(m.id)?'checked':'')+'></td>'+(media?'<td>'+media.thumbnailMarkup(m)+'</td>':'')+'<td><b class="vd-truncated-name" title="'+h(materialName(m,d))+'">'+h(materialName(m,d))+'</b><small>素材ID：'+h(m.id)+'</small></td><td><span class="vd-demand-type">'+h(typeLabel(d.demandType))+'</span></td><td>'+h(m.deliveredBy||d.executionOwner||d.owner||'')+'</td>'+(current?'<td>'+h(M.materialVersion(m,d))+'</td>':'')+'<td>'+h(m.deliveredAt||d.completionDate||'')+'</td>'+(media?'<td>'+materialFilesCell(m,namingCount)+'</td>':'')+'<td>'+materialTableAddressMarkup(m.url)+'</td>'+(materialAdCounts?materialAdCountCell(m.id,adCounts):'')+'<td>'+namingCount+'</td>'+(current?'<td>'+h(m.createdAt||'')+'</td><td>'+h(M.materialCreator(m,d))+'</td>':'')+(media?'<td class="vd-cleanup-date">'+h(M.materialCleanupDate(m)||'—')+'</td>':'')+'<td><div class="vd-row-actions"><button class="table-link" data-vd-material-detail="'+h(m.id)+'">详情</button>'+(current&&namingCount>0&&(!tableUpdates||m.url)?'':'<button class="table-link" data-vd-material-edit="'+h(m.id)+'" '+(!can('demand:delivery:manage')?'disabled':'')+'>'+(tableUpdates&&namingCount>0?'补录URL':current?'编辑':'编辑URL')+'</button>')+'</div></td></tr>').join('')+(rows.length?'':'<tr><td colspan="'+(headers.length+1)+'"><div class="vd-empty">暂无符合条件的素材。视觉需求完成后，交付素材将自动显示在此处。</div></td></tr>')+'</tbody></table></div>';
       const footer='<div class="vd-pagination" data-runtime-copy><span>共 '+rows.length+' 条，每页 10 条</span><button class="button" data-vd-material-page="'+(materialPage-1)+'" '+(materialPage===1?'disabled':'')+'>上一页</button><span>'+materialPage+' / '+pages+'</span><button class="button" data-vd-material-page="'+(materialPage+1)+'" '+(materialPage===pages?'disabled':'')+'>下一页</button></div>';
-      if(tableUpdates)return filterArea+recordTableWorkspace('materials',visible.map(r=>r.material.id),materialSelection,{main,batch,table,footer});
-      return filterArea+'<div class="vd-record-toolbar">'+main+'<div class="vd-material-bulk" '+(selected.length?'':'hidden')+'><span>已选择 '+selected.length+' 条</span>'+batch+'<button class="text-button" data-vd-action="clear-materials">取消选择</button></div></div>'+table+footer;
+      if(tableUpdates)return recordTableWorkspace('materials',visible.map(r=>r.material.id),materialSelection,{main,batch,table,footer});
+      return '<div class="vd-record-toolbar">'+main+'<div class="vd-material-bulk" '+(selected.length?'':'hidden')+'><span>已选择 '+selected.length+' 条</span>'+batch+'<button class="text-button" data-vd-action="clear-materials">取消选择</button></div></div>'+table+footer;
     }
     function exportMaterials() {
       download('素材记录_'+M.now().slice(0,10)+'.csv',['素材ID','素材名称','需求类型','制作人',...(api.demandOnly?['版本']:[]),'完成日期',...(media?['素材文件']:[]),'素材URL',...(materialAdCounts?[materialAdCountLabel]:[]),'广告命名数',...(api.demandOnly?['创建时间','创建人']:[]),...(media?[materialCleanupTimeLabel]:[])],materialFiltered().map(({material:m,demand:d,namingCount,adCounts})=>[m.id,materialName(m,d),typeLabel(d.demandType),m.deliveredBy||d.executionOwner||d.owner||'',...(api.demandOnly?[M.materialVersion(m,d)]:[]),m.deliveredAt||d.completionDate||'',...(media?[media.mediaFiles(m.media).map(file=>file.name).join('、')]:[]),m.url||'',...(materialAdCounts?[totalMaterialAds(adCounts)]:[]),namingCount,...(api.demandOnly?[m.createdAt||'',M.materialCreator(m,d)]:[]),...(media?[M.materialCleanupDate(m)]:[])]));
@@ -1001,7 +1040,7 @@
       versionPreviewEntries=undefined;
       hideNamingRule?.();
       hideMaterialTableHelp?.();
-      if(pageTab!==tab){recordFullscreen=false;materialFiltersExpanded=false;adFiltersExpanded=false;materialSelection.clear();adSelection.clear();grid.clearSelection();pageTab=tab;}
+      if(pageTab!==tab){recordFullscreen=false;materialView='table';fileBrowser?.reset();materialFiltersExpanded=false;adFiltersExpanded=false;materialSelection.clear();adSelection.clear();grid.clearSelection();pageTab=tab;}
       if(!can('demand:view')){root.innerHTML='<div class="vd-empty">当前账号没有查看视觉需求的权限。</div>';return;}
       const list=filtered(),count=list.length,pages=Math.max(1,Math.ceil(count/10));page=Math.min(page,pages);
       const tabButtons=api.openTab?'':tabs.map(([key,label])=>'<button type="button" data-vd-action="'+key+'" class="'+(pageTab===key?'active':'')+'">'+label+'</button>').join('');
@@ -1013,7 +1052,7 @@
       const tabBar=api.openTab?'':'<div class="vd-main-tabs">'+tabButtons+tabCaption+'</div>';
       const optionButton=api.openTab?'':'<div class="vd-page-actions"><button class="button secondary" data-vd-action="config" '+(!can('demand:config:manage')?'disabled':'')+'>配置维度选项值</button></div>';
       root.innerHTML='<header class="page-head vd-page-head"><div><div class="title-row"><h1>'+pageTitle+'</h1>'+pageBadge+'</div>'+pageIntro+'</div>'+optionButton+'</header>'+(storageProblem?'<div class="vd-alert">'+h(storageProblem)+'</div>':'')+'<section class="panel vd-list-panel" data-spec-id="demand-records-list" data-spec-label="'+sectionLabel+'">'+tabBar+(pageTab==='ads'?advertisingMarkup():pageTab==='materials'?materialMarkup():demandListMarkup())+'</section>';
-      if(media&&pageTab==='materials'){media.hydrate(root);updateMaterialCleanupBanner();}
+      if(media&&pageTab==='materials'){media.hydrate(root);fileBrowser?.sync();updateMaterialCleanupBanner();}
     }
     function businessDemandForm(item) {
       const markup=api.formMarkup(item,{allowUnassignedOwner:!M.isDemandFieldRequired(item,'owner'),requireRequester:M.isDemandFieldRequired(item,'requester')});
@@ -1949,6 +1988,7 @@
     }
     root.addEventListener('click',event=>{
       const button=event.target.closest('button');if(!button||button.disabled)return;
+      if(button.dataset.vdMaterialView){switchMaterialView(button.dataset.vdMaterialView);return;}
       const nextDemandType=button.dataset.vdDemandType;
       if(nextDemandType&&demandTypeTabs.some(type=>type.value===nextDemandType)){
         if(nextDemandType!==demandTypeTab){
@@ -1996,10 +2036,10 @@
       if(button.dataset.vdAssign)assignProducer(button.dataset.vdAssign);
       if(button.dataset.vdExecute)executeDemand(button.dataset.vdExecute);
       if(button.dataset.vdDelete)confirmDeleteDemand(button.dataset.vdDelete);
-      if(action==='reset-materials'){cleanupViewAt=null;cleanupReturnFilters=null;materialFilters=M.normalizeMaterialFilters({},api.demandOnly);materialPage=1;materialSelection.clear();render();}
+      if(action==='reset-materials'){cleanupViewAt=null;cleanupReturnFilters=null;materialFilters=M.normalizeMaterialFilters({},api.demandOnly);materialPage=1;materialSelection.clear();fileBrowser?.reset();render();}
       if(action==='upcoming-material-cleanup')showUpcomingMaterialCleanup();
       if(action==='return-material-filters'&&cleanupReturnFilters){
-        materialFilters=cleanupReturnFilters;cleanupReturnFilters=null;cleanupViewAt=null;materialPage=1;materialSelection.clear();render();
+        materialFilters=cleanupReturnFilters;cleanupReturnFilters=null;cleanupViewAt=null;materialPage=1;materialSelection.clear();fileBrowser?.reset();render();
       }
       if(button.dataset.vdMaterialAds){openMaterialAdvertising(button.dataset.vdMaterialAds,button.dataset.vdAdTarget);return;}
       if(action==='save-material-filters')applyMaterialFilters(true);
